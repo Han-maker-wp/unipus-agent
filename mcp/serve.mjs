@@ -24,11 +24,18 @@ function attachLogs(pg) {
 
 async function ensureBrowser() {
   if (ctx && page && !page.isClosed()) return page;
+  const fakeMic = process.env.UNIPUS_FAKE_MIC === "1";
   const launch = (channel) => chromium.launchPersistentContext(PROFILE_DIR, {
     channel, headless: false, viewport: null,
-    args: ["--window-size=1380,900", "--disable-blink-features=AutomationControlled"],
+    args: [
+      "--window-size=1380,900", "--disable-blink-features=AutomationControlled",
+      ...(fakeMic ? ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] : []),
+    ],
   });
   try { ctx = await launch("chrome"); } catch (e) { console.error("chrome fail, try edge:", e.message); ctx = await launch("msedge"); }
+  if (process.env.UNIPUS_FAKE_MIC === "1") {
+    try { await ctx.grantPermissions(["microphone"], { origin: "https://ucontent.unipus.cn" }); } catch (e) { console.error("[mic] grantPermissions:", e.message); }
+  }
   ctx.on("page", (p) => { page = p; attachLogs(p); });
   page = ctx.pages()[0] || (await ctx.newPage());
   attachLogs(page);
@@ -264,6 +271,24 @@ async function handle(cmd, q, body) {
     case "snapshot": {
       const p = await ensureBrowser();
       return { ok: true, url: p.url(), text: await p.locator("body").ariaSnapshot() };
+    }
+    case "pw": {
+      // 通用 Playwright 动作序列（真实鼠标键盘）：{ops:[{op:"click",sel,nth}|{op:"type",text,delay}|{op:"press",key}|{op:"fill",sel,value}|{op:"evaluate",js}]}
+      const p = await ensureBrowser();
+      const ops = body?.ops || [];
+      const out = [];
+      for (const op of ops) {
+        try {
+          if (op.op === "click") { await p.locator(op.sel).nth(op.nth || 0).click({ timeout: op.timeout || 5000 }); out.push({ op: "click", ok: true }); }
+          else if (op.op === "type") { await p.keyboard.type(op.text || "", { delay: op.delay || 60 }); out.push({ op: "type", ok: true }); }
+          else if (op.op === "press") { await p.keyboard.press(op.key); out.push({ op: "press", ok: true }); }
+          else if (op.op === "fill") { await p.locator(op.sel).nth(op.nth || 0).fill(op.value || ""); out.push({ op: "fill", ok: true }); }
+          else if (op.op === "evaluate") { out.push({ op: "evaluate", ok: true, result: await p.evaluate(op.js) }); }
+          else out.push({ op: op.op, ok: false, reason: "unknown" });
+        } catch (e) { out.push({ op: op.op, ok: false, error: String(e.message || e).slice(0, 200) }); }
+        await sleep(op.wait || jitter(500));
+      }
+      return { ok: true, out, url: p.url() };
     }
     case "eval": {
       const p = await ensureBrowser();
