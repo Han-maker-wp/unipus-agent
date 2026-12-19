@@ -12,6 +12,16 @@ import {
 const PORT = 8791;
 let ctx = null, page = null, lastDetailUrl = null;
 
+function attachLogs(pg) {
+  pg.on("requestfailed", (r) => {
+    const f = r.failure();
+    console.error("[reqfail]", r.url().slice(0, 150), "::", f ? f.errorText : "?");
+  });
+  pg.on("console", (m) => {
+    if (m.type() === "error") console.error("[console]", m.text().slice(0, 400));
+  });
+}
+
 async function ensureBrowser() {
   if (ctx && page && !page.isClosed()) return page;
   const launch = (channel) => chromium.launchPersistentContext(PROFILE_DIR, {
@@ -19,8 +29,9 @@ async function ensureBrowser() {
     args: ["--window-size=1380,900", "--disable-blink-features=AutomationControlled"],
   });
   try { ctx = await launch("chrome"); } catch (e) { console.error("chrome fail, try edge:", e.message); ctx = await launch("msedge"); }
-  ctx.on("page", (p) => { page = p; });
+  ctx.on("page", (p) => { page = p; attachLogs(p); });
   page = ctx.pages()[0] || (await ctx.newPage());
+  attachLogs(page);
   // 原生对话框（如离开页面确认）会自动挂住页面 —— 一律自动接受
   ctx.on("page", (pg) => pg.on("dialog", (d) => d.accept().catch(() => {})));
   page.on("dialog", (d) => d.accept().catch(() => {}));

@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 const ROOT = dirname(fileURLToPath(import.meta.url));
 export const MCP_ROOT = resolve(ROOT, "..");
 export const SKILL_ROOT = resolve(MCP_ROOT, "..");
-export const PROFILE_DIR = join(MCP_ROOT, "profile");
+export const PROFILE_DIR = process.env.UNIPUS_PROFILE_DIR ? resolve(process.env.UNIPUS_PROFILE_DIR) : join(MCP_ROOT, "profile");
 export const COURSE_MGMT = "https://uai.unipus.cn/app/cmgt/course-management";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
