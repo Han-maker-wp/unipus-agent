@@ -65,6 +65,19 @@ KNOWN_SECTIONS = {
     "Section", "Episode", "Text A", "Text B", "Comprehension", "Preview task",
     "Words and expressions", "Structure", "Communication skill",
     "Warm up", "Wrap up", "Collocation",
+    # 跨文化国际传播英语教程（U校园新形态教材）单元栏目（小节名 · 任务名）
+    "Learning objectives", "Scenario", "Cultural awareness", "Chinese Dream",
+    "Stereotype", "Collectivism", "Man-and-nature", "Harmony vs. hegemony",
+    "Understanding", "Online tutorial", "Task", "Discussion", "Case study",
+    "Ethnocentrism", "False balance", "Out-of-context", "Media frame",
+    "Labeling and stigmatizing", "Tell your China stories", "Eating with chopsticks",
+    "It is not a", "Take meat off the menu", "A sustainable poverty",
+    "Progress points", "Belt & Road bedtime stories", "Saihanba benefits mankind",
+    "Together for a shared future", "Building a community of shared future",
+    "How does China respond to climate change?", "China's achievements and experience",
+    "The Beijing 2022 Olympic and Paralympic Winter Games",
+    "Traditional Chinese cultural symbols and implications",
+    "British young man falls in love with Chinese tea culture",
 }
 
 # XXX 白名单：教材范文本身用 XXX 作占位（XXX Road / XXX University / Room XXX 等），不算转录占位符
