@@ -277,8 +277,9 @@
 | --- | --- | --- | --- |
 | 理解当代中国 英语读写教程答案 | ✅ 改用 GitHub 教师用书 PDF 源（U1-10）文字提取 | [GitHub FLTRP-Comprehensive-3](https://github.com/Gatsby666-jay/FLTRP-Comprehensive-3) | [理解当代中国 英语读写教程（教师用书）](./理解当代中国系列/理解当代中国 英语读写教程（教师用书）.md) |
 | 理解当代中国 汉英翻译教程答案 | ✅ 改用 GitHub 教师用书 PDF 源（U3-12，缺 U1-2）文字提取 | [GitHub FLTRP-Translation](https://github.com/Gatsby666-jay/FLTRP-Translation) | [理解当代中国 汉英翻译教程（教师用书）](./理解当代中国系列/理解当代中国 汉英翻译教程（教师用书）.md) |
-| 理解当代中国 高级汉英笔译答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzA3MDg2ODQ2OQ==&mid=2247543219&idx=3&sn=119f11e311a064e7124b821bfa3f226b&scene=21) | [理解当代中国 高级汉英笔译](./理解当代中国系列/理解当代中国 高级汉英笔译.md) |
-| 理解当代中国 高级汉英笔译答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzA3MDg2ODQ2OQ==&mid=2247543219&idx=4&sn=e256babbfea3cbe952861b40a1ae7562&scene=21) | [理解当代中国 高级汉英笔译](./理解当代中国系列/理解当代中国 高级汉英笔译.md) |
+| 理解当代中国 高级汉英笔译教程（教师用书） | ✅ 教师用书 U1-11 已转录（U12 源被删） | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247539233&idx=1&sn=593ed68e9d1459f34e25e44bb18f5082) | [高级汉英笔译教程（教师用书）](./理解当代中国系列/理解当代中国 高级汉英笔译教程（教师用书）.md) |
+| 理解当代中国 大学英语综合教程1（教师用书） | ✅ 教师用书 U1-6 已转录 | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247537153&idx=1&sn=433dd9dd3f4ed7e946964321bd3904dc) | [大学英语综合教程1（教师用书）](./理解当代中国系列/理解当代中国 大学英语综合教程1（教师用书）.md) |
+| 理解当代中国 大学英语综合教程2（教师用书） | ✅ 教师用书 U1-6 已转录 | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247537154&idx=1&sn=7c3c3f3b87dbf895b51767104797245c) | [大学英语综合教程2（教师用书）](./理解当代中国系列/理解当代中国 大学英语综合教程2（教师用书）.md) |
 
 ## 高级英语（第四版）
 
