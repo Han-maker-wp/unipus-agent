@@ -20,7 +20,8 @@ U校园（U校园AI版 uai.unipus.cn）浏览器自动化 MCP 服务端。从 [u
 | `unipus_submit` | 点「提 交」→「确 定」 | **唯一提交入口**，需 confirm:true |
 | `unipus_stay` | 挂机刷时长（≤4 分钟/次） | 自动恢复前台（时长统计检测可见性），心跳走 stderr |
 | `unipus_window` | 浏览器窗口前/后台切换 | |
-| `unipus_kb_search` | 本地知识库 grep | 题目数据不出境 |
+| `unipus_kb_search` | 本地知识库 grep | 逐行精确匹配，题目数据不出境 |
+| `unipus_kb_rag` | 本地知识库 RAG 检索 | BM25 小节级检索（`tools/kb_rag.py`，纯本地，返回 JSON）；找答案优先用它 |
 
 ## 纪律（与 SKILL.md 红线一致）
 

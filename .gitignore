@@ -12,3 +12,7 @@ credentials*.yaml
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Python 缓存
+__pycache__/
+*.pyc

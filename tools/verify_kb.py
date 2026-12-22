@@ -81,7 +81,7 @@ KNOWN_SECTIONS = {
 }
 
 # XXX 白名单：教材范文本身用 XXX 作占位（XXX Road / XXX University / Room XXX 等），不算转录占位符
-PLACEHOLDER = re.compile(r"(待补充|TODO|TBD|(?<!Room )(?<![0-9X])XXX(?![0-9X])(?!\s*(?:Road|Street|Avenue|University|School|College|Company|Dormitory|Building|graduates|in your company))|占位|＼width|[一-鿿]{0,2}略）$)")
+PLACEHOLDER = re.compile(r"(待补充|TODO|TBD|(?<!Room )(?<![0-9X])XXX(?![0-9X])(?![IVXLC]+,)(?!\s*(?:Road|Street|Avenue|University|School|College|Company|Dormitory|Building|graduates|in your company))|占位|＼width|[一-鿿]{0,2}(?<![策方战])略）$)")
 ANSWER_LINE = re.compile(r"^\s*(\d+[)、.])\s*(.+)$")
 
 

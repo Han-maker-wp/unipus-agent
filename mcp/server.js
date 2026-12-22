@@ -413,7 +413,7 @@ server.registerTool(
   "unipus_kb_search",
   {
     title: "检索本地答案知识库",
-    description: "在 knowledge/ 的 Markdown 转录里按关键词过滤行（纯本地 grep，题目数据不出境）。返回命中文件与行。",
+    description: "在 knowledge/ 的 Markdown 转录里按关键词过滤行（纯本地 grep，题目数据不出境）。返回命中文件与行。找答案优先用 unipus_kb_rag（BM25 语义排序），本工具用于精确行匹配校验。",
     inputSchema: {
       query: z.string().describe("关键词（题干/小节名/词库词）"),
       book: z.string().optional().describe("教材名片段过滤，如「综合教程3」"),
@@ -438,6 +438,45 @@ server.registerTool(
     };
     walk(KB_DIR);
     return { content: [{ type: "text", text: JSON.stringify({ total: hits.length, hits: hits.slice(0, maxLines) }) }] };
+  },
+);
+
+server.registerTool(
+  "unipus_kb_rag",
+  {
+    title: "RAG 检索本地答案知识库",
+    description: "知识库 RAG 检索（Markdown 小节分块 + BM25，纯本地离线，题目数据不出境）：按相关性返回小节级片段，支持书名/系列/Unit 过滤。找答案优先用它；需要逐行精确文本匹配时再用 unipus_kb_search。",
+    inputSchema: {
+      query: z.string().describe("关键词/句子查询，如「Unit 3 banked cloze 词库」「Language in use」"),
+      book: z.string().optional().describe("书名/系列名过滤（子串），如「综合教程3」「新视野」"),
+      series: z.string().optional().describe("系列目录名过滤，如「理解当代中国系列」"),
+      unit: z.number().int().optional().describe("只查指定 Unit"),
+      top: z.number().int().optional().default(5),
+    },
+  },
+  async ({ query, book, series, unit, top = 5 }) => {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const { join: pjoin } = await import("node:path");
+    const py = process.env.UNIPUS_PYTHON || "python3";
+    const args = [pjoin(SKILL_ROOT, "tools", "kb_rag.py"), "search", query, "--json", "--top", String(top)];
+    if (book) args.push("--book", book);
+    if (series) args.push("--series", series);
+    if (unit) args.push("--unit", String(unit));
+    try {
+      const { stdout } = await promisify(execFile)(py, args, {
+        cwd: SKILL_ROOT, maxBuffer: 8 * 1024 * 1024, timeout: 60000,
+      });
+      return { content: [{ type: "text", text: stdout.trim() || "{}" }] };
+    } catch (e) {
+      return {
+        content: [{ type: "text", text: JSON.stringify({
+          error: String(e.message || e),
+          hint: "需要 Python 3；若提示索引缺失，先运行 python tools/kb_rag.py build",
+        }) }],
+        isError: true,
+      };
+    }
   },
 );
 

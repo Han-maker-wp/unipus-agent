@@ -46,6 +46,34 @@ grep -n "Banked cloze" "knowledge/新编大学英语（第四版）/新编大学
 grep -n -A 12 "1-6 Read and practice" "knowledge/新编大学英语（第四版）/新编大学英语 综合教程3.md"
 ```
 
+## RAG 检索（推荐，2026-12 新增）
+
+知识库已升级为 **RAG 检索层**：`tools/kb_rag.py` 把 `knowledge/**/*.md` 按
+`## 小节` 切成 ≤1400 字符的块（带 书名 / 系列 / Unit / 小节 元数据），中文按字二元组、
+英文按词建 BM25 索引（纯标准库、离线、不出境）。**找答案先用 RAG，再用 grep 做逐行核对。**
+
+```bash
+# 构建/重建索引（知识库有改动后会自动重建，也可手动）
+python tools/kb_rag.py build
+python tools/kb_rag.py stats
+python tools/kb_rag.py eval        # 内置回归自测（5 条，应 5/5）
+
+# 检索：按分数返回小节块
+python tools/kb_rag.py search "banked cloze 词库" --book "综合教程3" --unit 3 --top 5
+python tools/kb_rag.py search "Language in use" --series "理解当代中国系列" --json --top 3
+```
+
+- 参数：`--book`（书名/系列名子串，如 `综合教程3`、`新视野`）、`--series`（系列目录名）、
+  `--unit N`、`--top K`、`--json`（MCP/脚本用）、`--full`（不截断小节文本）。
+- 索引缓存在 `.cache/rag/`（不进 git；首次查询会自动 build，约 10~25s）。
+- 检索结果 `score` 只是 BM25 排序分（无固定量纲）；**命中置信度仍按上文规则判断**：
+  词库+题号双匹配=高；仅题干关键词=中；只有小节名=低（需复核）。
+- MCP 工具：`unipus_kb_rag`（RAG 检索，返回 JSON）；`unipus_kb_search`（grep 行匹配）保留做精确核对。
+
+**RAG 结果怎么用**：Top1 若 `section` 与小节名一致且正文里有对应题号/词库 → 直接取答案；
+若 Top 结果跨了多本书（同名小节如 `Banked cloze` 通用），加 `--book` / `--unit` 收窄；
+若没命中，退回 grep 小节名或检查该书是否 ⏳ 未转录。
+
 ## 知识库未覆盖时
 
 - 书存在但该 Unit 未转录（状态 ⏳）：按 references/kb-builder.md 现场补录该单元（约 10-20 分钟），

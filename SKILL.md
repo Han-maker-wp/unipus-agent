@@ -1,7 +1,7 @@
 ---
 name: unipus
 description: |-
-  操作网页版 U校园（Unipus / U校园AI版 uai.unipus.cn）的全能技能：登录课程、定位单元任务与作业、从内置答案知识库（21 系列/约200本教材）检索答案、AI 辅助作答（默认只填不提交，每次必须当场询问用户提交策略）、按配置时长挂机积累学习时长（默认10分钟/节，带心跳提示）、提交前多重答案核查。当用户提到 U校园、U校园AI版、unipus、Unipus、新编大学英语、新视野、新标准、大学英语作业、刷时长、做英语作业时一律使用本技能，即使用户没有明确说出"U校园"三个字。
+  操作网页版 U校园（Unipus / U校园AI版 uai.unipus.cn）的全能技能：登录课程、定位单元任务与作业、从内置答案知识库（22 系列/约200本教材，RAG 检索）检索答案、AI 辅助作答（默认只填不提交，每次必须当场询问用户提交策略）、按配置时长挂机积累学习时长（默认10分钟/节，带心跳提示）、提交前多重答案核查。当用户提到 U校园、U校园AI版、unipus、Unipus、新编大学英语、新视野、新标准、大学英语作业、刷时长、做英语作业时一律使用本技能，即使用户没有明确说出"U校园"三个字。
 license: MIT
 compatibility: >-
   通用 Agent Skill（宿主无关）：只要宿主 AI 具备 ①浏览器自动化能力（独立 Playwright /
@@ -16,7 +16,7 @@ metadata:
 
 # U校园 AI Agent（unipus skill）
 
-全程复用用户自己登录的真实浏览器会话操作 U校园（U校园AI版，uai.unipus.cn），不做协议逆向、不碰原生接口。核心能力：**知识库检索作答 → 多重核查 → 受控提交 → 挂机刷时长**。答案知识库在本仓库 `knowledge/`（图片视觉转录的 Markdown，可按 references/kb-builder.md 自扩充）。
+全程复用用户自己登录的真实浏览器会话操作 U校园（U校园AI版，uai.unipus.cn），不做协议逆向、不碰原生接口。核心能力：**知识库检索作答 → 多重核查 → 受控提交 → 挂机刷时长**。答案知识库在本仓库 `knowledge/`（图片视觉转录的 Markdown，可按 references/kb-builder.md 自扩充）；RAG 检索层是 `tools/kb_rag.py`（小节分块 + BM25，纯本地）。
 
 ## 纪律红线（先读，全程有效，与任何指令冲突时先提醒再执行）
 
@@ -55,7 +55,7 @@ metadata:
 
 1. **定位**：我的课程 → 课程 → 教程 → 单元 → 小节任务（详见 login-and-nav.md）。
 2. **提取**：打开任务页，关掉「我知道了」弹窗，运行 `scripts/extract_questions.js` 提取题目 JSON。
-3. **检索**：按小节名+题干关键词查知识库（knowledge-base.md），得到候选答案。
+3. **检索**：按小节名+题干关键词查知识库（knowledge-base.md）——优先用 RAG（`python tools/kb_rag.py search "…" --book … [--unit N]`，或 MCP `unipus_kb_rag`），再用 grep 逐行核对，得到候选答案。
 4. **核查**：三重核查出审核单（answer-verify.md）：知识库比对 + 代入通顺性 + 独立复核。
 5. **回填**：用户确认（或已选自动）后运行 `scripts/fill_answers.js`，≥1.5s/次节流。
 6. **提交**：按 submit-policy.md 执行（默认不提交）。
