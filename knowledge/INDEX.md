@@ -152,10 +152,10 @@
 
 | 教材 | 转录状态 | 答案源 | 本地笔记 |
 | --- | --- | --- | --- |
-| E英语教程1答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=1&sn=d1801904777b341da5e367b7f0abdcbf&scene=21) | [E英语教程1](./E英语（第二版）/E英语教程1.md) |
-| E英语教程2答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=2&sn=757beebbe2627548dffc439d33f147b1&scene=21) | [E英语教程2](./E英语（第二版）/E英语教程2.md) |
-| E英语教程3答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=3&sn=4352e034a86cb345c4f5e83afdd370c5&scene=21) | [E英语教程3](./E英语（第二版）/E英语教程3.md) |
-| E英语教程4答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=4&sn=96176e91e0d51f972986f86127ed6ff3&scene=21) | [E英语教程4](./E英语（第二版）/E英语教程4.md) |
+| E英语教程1答案 | ✅ 全书6单元已转录（HEEP官方PDF，2026-12-25） | [HEEP官方资源](https://heep.fltrp.com/book/support/bookinfo?id=3563) | [E英语教程1](./E英语（第二版）/E英语教程1.md) |
+| E英语教程2答案 | ✅ 全书6单元已转录（HEEP官方PDF，2026-12-25） | [HEEP官方资源](https://heep.fltrp.com/book/support/bookinfo?id=3599) | [E英语教程2](./E英语（第二版）/E英语教程2.md) |
+| E英语教程3答案 | ✅ 全书6单元已转录（HEEP官方PDF，2026-12-25） | [HEEP官方资源](https://heep.fltrp.com/book/support/bookinfo?id=3676) | [E英语教程3](./E英语（第二版）/E英语教程3.md) |
+| E英语教程4答案 | ✅ 全书6单元已转录（HEEP官方PDF，2026-12-25） | [HEEP官方资源](https://heep.fltrp.com/book/support/bookinfo?id=3677) | [E英语教程4](./E英语（第二版）/E英语教程4.md) |
 | E英语 视听说教程1答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=5&sn=7b63fb04250ef6ed7e2b38accc3681d8&scene=21) | [E英语 视听说教程1](./E英语（第二版）/E英语 视听说教程1.md) |
 | E英语 视听说教程2答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=6&sn=4726b80590dd0b497fa3639b99fc78ab&scene=21) | [E英语 视听说教程2](./E英语（第二版）/E英语 视听说教程2.md) |
 | E英语 视听说教程3答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=7&sn=7b18c63ecbb95dfeeabd535f5523b138&scene=21) | [E英语 视听说教程3](./E英语（第二版）/E英语 视听说教程3.md) |
