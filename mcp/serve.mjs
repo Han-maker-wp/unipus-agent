@@ -3,7 +3,7 @@
 import http from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join as pjoin } from "node:path";
 import { chromium } from "playwright-core";
 import {
@@ -11,7 +11,7 @@ import {
   persistSessionCookies, clickByText, closeKnownDialog, waitNavigated, extractReady, switchUnit,
 } from "./lib/helpers.js";
 
-const PORT = 8791;
+const PORT = Number(process.env.UNIPUS_PORT || 8791);
 let ctx = null, page = null, lastDetailUrl = null;
 
 function attachLogs(pg) {
@@ -27,14 +27,46 @@ function attachLogs(pg) {
 async function ensureBrowser() {
   if (ctx && page && !page.isClosed()) return page;
   const fakeMic = process.env.UNIPUS_FAKE_MIC === "1";
-  const launch = (channel) => chromium.launchPersistentContext(PROFILE_DIR, {
-    channel, headless: false, viewport: null,
-    args: [
-      "--window-size=1380,900", "--disable-blink-features=AutomationControlled",
-      ...(fakeMic ? ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] : []),
-    ],
-  });
-  try { ctx = await launch("chrome"); } catch (e) { console.error("chrome fail, try edge:", e.message); ctx = await launch("msedge"); }
+  const isHeadless = process.env.UNIPUS_HEADLESS === "1";
+  const baseArgs = [
+    "--window-size=1380,900",
+    "--disable-blink-features=AutomationControlled",
+    "--lang=zh-CN",
+    ...(fakeMic ? ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] : []),
+  ];
+  if (isHeadless) {
+    const candidates = [
+      process.env.UNIPUS_CHROME_PATH,
+      "/usr/bin/chromium",
+      "/usr/bin/chromium-browser",
+      "/usr/bin/google-chrome",
+    ].filter(Boolean);
+    const executablePath = candidates.find((p) => existsSync(p));
+    ctx = await chromium.launchPersistentContext(PROFILE_DIR, {
+      ...(executablePath ? { executablePath } : {}),
+      headless: true,
+      viewport: { width: 1380, height: 900 },
+      locale: "zh-CN",
+      userAgent:
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+      args: [
+        ...baseArgs,
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+        "--disable-software-rasterizer",
+        "--no-first-run",
+        "--no-default-browser-check",
+      ],
+    });
+  } else {
+    const launch = (channel) => chromium.launchPersistentContext(PROFILE_DIR, {
+      channel, headless: false, viewport: null,
+      args: baseArgs,
+    });
+    try { ctx = await launch("chrome"); } catch (e) { console.error("chrome fail, try edge:", e.message); ctx = await launch("msedge"); }
+  }
   if (process.env.UNIPUS_FAKE_MIC === "1") {
     try { await ctx.grantPermissions(["microphone"], { origin: "https://ucontent.unipus.cn" }); } catch (e) { console.error("[mic] grantPermissions:", e.message); }
   }
@@ -471,4 +503,10 @@ const server = http.createServer((req, res) => {
     }
   });
 });
-server.listen(PORT, "127.0.0.1", () => console.error(`[unipus-drive] listening on http://127.0.0.1:${PORT}`));
+server.listen(PORT, "127.0.0.1", () => console.error(`[unipus-drive] listening on http://127.0.0.1:${PORT} headless=${process.env.UNIPUS_HEADLESS === "1"}`));
+const shutdown = async () => {
+  try { await ctx?.close(); } catch {}
+  process.exit(0);
+};
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
