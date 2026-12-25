@@ -38,9 +38,9 @@
 | 新视野大学英语 视听说教程3答案 | ✅ Unit 1-8 全转录 | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247505856&idx=7&sn=601ca18e8216d97c09f950ada365c9cd&scene=21) | [新视野大学英语 视听说教程3](./新视野大学英语（第三版）/新视野大学英语 视听说教程3.md) |
 | 新视野大学英语 视听说教程4答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247505856&idx=8&sn=04c14887ce590d03addd6308774bf464&scene=21) | [新视野大学英语 视听说教程4](./新视野大学英语（第三版）/新视野大学英语 视听说教程4.md) |
 | 新视野大学英语 视听说教程1听力原文 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=1&sn=d38c1b7dcec809c9e796580692e2d8c8&scene=21) | [新视野大学英语 视听说教程1听力原文](./新视野大学英语（第三版）/新视野大学英语 视听说教程1听力原文.md) |
-| 新视野大学英语 视听说教程1听力原文 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=2&sn=87d792af76527d1f754bab3327f5be1b&scene=21) | [新视野大学英语 视听说教程1听力原文](./新视野大学英语（第三版）/新视野大学英语 视听说教程1听力原文.md) |
-| 新视野大学英语 视听说教程1听力原文 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=3&sn=3ec24a3def951bf9d2ffa35aa42ff156&scene=21) | [新视野大学英语 视听说教程1听力原文](./新视野大学英语（第三版）/新视野大学英语 视听说教程1听力原文.md) |
-| 新视野大学英语 视听说教程1听力原文 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=4&sn=79d6937286d854ef344e32965f611e4b&scene=21) | [新视野大学英语 视听说教程1听力原文](./新视野大学英语（第三版）/新视野大学英语 视听说教程1听力原文.md) |
+| 新视野大学英语 视听说教程2听力原文 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=2&sn=87d792af76527d1f754bab3327f5be1b&scene=21) | [新视野大学英语 视听说教程2听力原文](./新视野大学英语（第三版）/新视野大学英语 视听说教程2听力原文.md) |
+| 新视野大学英语 视听说教程3听力原文 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=3&sn=3ec24a3def951bf9d2ffa35aa42ff156&scene=21) | [新视野大学英语 视听说教程3听力原文](./新视野大学英语（第三版）/新视野大学英语 视听说教程3听力原文.md) |
+| 新视野大学英语 视听说教程4听力原文 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=4&sn=79d6937286d854ef344e32965f611e4b&scene=21) | [新视野大学英语 视听说教程4听力原文](./新视野大学英语（第三版）/新视野大学英语 视听说教程4听力原文.md) |
 | 新视野大学英语 听说教程1答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247505856&idx=1&sn=94647f4d083b69d59cbd4768ee0346c3&scene=21) | [新视野大学英语 听说教程1](./新视野大学英语（第三版）/新视野大学英语 听说教程1.md) |
 | 新视野大学英语 听说教程2答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247505856&idx=2&sn=f1c5c272c10d0f5c4c45d46294da717f&scene=21) | [新视野大学英语 听说教程2](./新视野大学英语（第三版）/新视野大学英语 听说教程2.md) |
 | 新视野大学英语 听说教程3答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247505856&idx=3&sn=989cf1eaaac2acc61057c59cac40ae09&scene=21) | [新视野大学英语 听说教程3](./新视野大学英语（第三版）/新视野大学英语 听说教程3.md) |
@@ -155,7 +155,7 @@
 | E英语教程1答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=1&sn=d1801904777b341da5e367b7f0abdcbf&scene=21) | [E英语教程1](./E英语（第二版）/E英语教程1.md) |
 | E英语教程2答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=2&sn=757beebbe2627548dffc439d33f147b1&scene=21) | [E英语教程2](./E英语（第二版）/E英语教程2.md) |
 | E英语教程3答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=3&sn=4352e034a86cb345c4f5e83afdd370c5&scene=21) | [E英语教程3](./E英语（第二版）/E英语教程3.md) |
-| E英语教程1答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=4&sn=96176e91e0d51f972986f86127ed6ff3&scene=21) | [E英语教程1](./E英语（第二版）/E英语教程1.md) |
+| E英语教程4答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=4&sn=96176e91e0d51f972986f86127ed6ff3&scene=21) | [E英语教程4](./E英语（第二版）/E英语教程4.md) |
 | E英语 视听说教程1答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=5&sn=7b63fb04250ef6ed7e2b38accc3681d8&scene=21) | [E英语 视听说教程1](./E英语（第二版）/E英语 视听说教程1.md) |
 | E英语 视听说教程2答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=6&sn=4726b80590dd0b497fa3639b99fc78ab&scene=21) | [E英语 视听说教程2](./E英语（第二版）/E英语 视听说教程2.md) |
 | E英语 视听说教程3答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=7&sn=7b18c63ecbb95dfeeabd535f5523b138&scene=21) | [E英语 视听说教程3](./E英语（第二版）/E英语 视听说教程3.md) |
@@ -185,7 +185,7 @@
 | 新探索研究生英语 读写教程课件（基础级） | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247492162&idx=1&sn=0c45458d6392b2e9295cabd538195908&scene=21) | [新探索研究生英语 读写教程课件（基础级）](./新探索研究生英语/新探索研究生英语 读写教程课件（基础级）.md) |
 | 新探索研究生英语 读写教程课件（提高级） | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247492162&idx=2&sn=46db133706d349136a67da12d09865b2&scene=21) | [新探索研究生英语 读写教程课件（提高级）](./新探索研究生英语/新探索研究生英语 读写教程课件（提高级）.md) |
 | 新探索研究生英语 视听说教程课件（基础级） | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247492162&idx=3&sn=5bfb261940d5dcd33cb195ac28ad27a3&scene=21) | [新探索研究生英语 视听说教程课件（基础级）](./新探索研究生英语/新探索研究生英语 视听说教程课件（基础级）.md) |
-| 新探索研究生英语 视听说教程课件（提高级 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247492162&idx=4&sn=eca92b36aa8fdf2969f0ec2fd5993013&scene=21) | [新探索研究生英语 视听说教程课件（提高级](./新探索研究生英语/新探索研究生英语 视听说教程课件（提高级.md) |
+| 新探索研究生英语 视听说教程课件（提高级） | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247492162&idx=4&sn=eca92b36aa8fdf2969f0ec2fd5993013&scene=21) | [新探索研究生英语 视听说教程课件（提高级）](./新探索研究生英语/新探索研究生英语 视听说教程课件（提高级）.md) |
 
 ## 新时代核心英语教程
 

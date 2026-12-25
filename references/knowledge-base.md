@@ -46,29 +46,31 @@ grep -n "Banked cloze" "knowledge/新编大学英语（第四版）/新编大学
 grep -n -A 12 "1-6 Read and practice" "knowledge/新编大学英语（第四版）/新编大学英语 综合教程3.md"
 ```
 
-## RAG 检索（推荐，2026-12 新增）
+## RAG 检索（推荐，v2 SQLite FTS5）
 
-知识库已升级为 **RAG 检索层**：`tools/kb_rag.py` 把 `knowledge/**/*.md` 按
-`## 小节` 切成 ≤1400 字符的块（带 书名 / 系列 / Unit / 小节 元数据），中文按字二元组、
-英文按词建 BM25 索引（纯标准库、离线、不出境）。**找答案先用 RAG，再用 grep 做逐行核对。**
+知识库已升级为 **SQLite FTS5 BM25F 检索层**：`tools/kb_rag.py` 把 `knowledge/**/*.md` 按
+`# / ## / ###` 层级切块（保留短选择题答案、自动解析 `Unit N` / 中文 `第N单元` / `— N` 单元号、
+提取 Banked Cloze 词库），在 `.cache/rag/index.sqlite` 建立多字段加权倒排索引（纯标准库、离线、
+不出境，单次检索 ~15-30ms，支持按文件毫秒级增量更新）。**找答案先用 RAG，再用 grep 做逐行核对。**
 
 ```bash
-# 构建/重建索引（知识库有改动后会自动重建，也可手动）
+# 构建/增量同步索引（知识库有改动后会自动增量同步，也可手动）
 python tools/kb_rag.py build
+python tools/kb_rag.py update       # 仅重索引变更文件（毫秒级）
 python tools/kb_rag.py stats
-python tools/kb_rag.py eval        # 内置回归自测（5 条，应 5/5）
+python tools/kb_rag.py eval         # 内置回归自测（12 条，覆盖短答案/中文单元/跨版本/词库/别名）
 
-# 检索：按分数返回小节块
-python tools/kb_rag.py search "banked cloze 词库" --book "综合教程3" --unit 3 --top 5
+# 检索：支持课程代码别名（如 nce_4_rw_3）、版本过滤与词库精准加权
+python tools/kb_rag.py search "banked cloze 词库" --book nce_4_rw_3 --unit 3 --word-bank "economics maximize optimal" --top 5
 python tools/kb_rag.py search "Language in use" --series "理解当代中国系列" --json --top 3
 ```
 
-- 参数：`--book`（书名/系列名子串，如 `综合教程3`、`新视野`）、`--series`（系列目录名）、
-  `--unit N`、`--top K`、`--json`（MCP/脚本用）、`--full`（不截断小节文本）。
-- 索引缓存在 `.cache/rag/`（不进 git；首次查询会自动 build，约 10~25s）。
-- 检索结果 `score` 只是 BM25 排序分（无固定量纲）；**命中置信度仍按上文规则判断**：
-  词库+题号双匹配=高；仅题干关键词=中；只有小节名=低（需复核）。
-- MCP 工具：`unipus_kb_rag`（RAG 检索，返回 JSON）；`unipus_kb_search`（grep 行匹配）保留做精确核对。
+- 参数：`--book`（书名/系列名/课程代码别名，如 `nce_4_rw_3`、`综合教程3`）、`--series`（系列目录名，
+  用于区分同书名的第三版/第四版）、`--unit N`、`--word-bank "..."`、`--top K`、`--json`、`--full`。
+- 索引缓存在 `.cache/rag/index.sqlite`（不进 git；首次查询自动 build，后续增量更新）。
+- MCP 工具：`unipus_kb_rag`（支持 `book`/`series`/`unit`/`wordBank`/`full`）；`unipus_kb_search`（grep 精确核对）；
+  常驻驱动 `mcp/serve.mjs` 亦暴露 `/kb-rag` 接口。
+- 端到端自动作答脚本：`tools/auto_solve.py`（直接复用本 RAG 检索层，支持 `solve-page`、`run-unit` 与离线 `solve-json --self-test`，默认只填不交）。
 
 **RAG 结果怎么用**：Top1 若 `section` 与小节名一致且正文里有对应题号/词库 → 直接取答案；
 若 Top 结果跨了多本书（同名小节如 `Banked cloze` 通用），加 `--book` / `--unit` 收窄；

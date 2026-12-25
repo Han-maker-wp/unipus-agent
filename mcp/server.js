@@ -421,7 +421,7 @@ server.registerTool(
     },
   },
   async ({ query, book, maxLines = 60 }) => {
-    const { readdirSync, statSync } = await import("node:fs");
+    const { readFileSync, readdirSync, statSync } = await import("node:fs");
     const { join: pjoin } = await import("node:path");
     const KB_DIR = pjoin(SKILL_ROOT, "knowledge");
     const hits = [];
@@ -448,13 +448,15 @@ server.registerTool(
     description: "知识库 RAG 检索（Markdown 小节分块 + BM25，纯本地离线，题目数据不出境）：按相关性返回小节级片段，支持书名/系列/Unit 过滤。找答案优先用它；需要逐行精确文本匹配时再用 unipus_kb_search。",
     inputSchema: {
       query: z.string().describe("关键词/句子查询，如「Unit 3 banked cloze 词库」「Language in use」"),
-      book: z.string().optional().describe("书名/系列名过滤（子串），如「综合教程3」「新视野」"),
-      series: z.string().optional().describe("系列目录名过滤，如「理解当代中国系列」"),
+      book: z.string().optional().describe("书名/系列名/课程代码过滤（如「综合教程3」「新视野」「nce_4_rw_3」）"),
+      series: z.string().optional().describe("系列目录名过滤（用于区分第三版/第四版），如「理解当代中国系列」"),
       unit: z.number().int().optional().describe("只查指定 Unit"),
+      wordBank: z.string().optional().describe("Banked Cloze 词库词表（空格分隔，用于精准加权匹配）"),
+      full: z.boolean().optional().default(false).describe("是否返回完整小节文本不截断"),
       top: z.number().int().optional().default(5),
     },
   },
-  async ({ query, book, series, unit, top = 5 }) => {
+  async ({ query, book, series, unit, wordBank, full = false, top = 5 }) => {
     const { execFile } = await import("node:child_process");
     const { promisify } = await import("node:util");
     const { join: pjoin } = await import("node:path");
@@ -462,7 +464,9 @@ server.registerTool(
     const args = [pjoin(SKILL_ROOT, "tools", "kb_rag.py"), "search", query, "--json", "--top", String(top)];
     if (book) args.push("--book", book);
     if (series) args.push("--series", series);
-    if (unit) args.push("--unit", String(unit));
+    if (unit != null) args.push("--unit", String(unit));
+    if (wordBank) args.push("--word-bank", wordBank);
+    if (full) args.push("--full");
     try {
       const { stdout } = await promisify(execFile)(py, args, {
         cwd: SKILL_ROOT, maxBuffer: 8 * 1024 * 1024, timeout: 60000,

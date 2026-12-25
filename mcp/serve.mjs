@@ -1,6 +1,8 @@
 // serve.mjs — 常驻本地驱动：浏览器只启动一次，通过 127.0.0.1:8791 接收指令
 // 复用 unipus-mcp 的 helpers，等价于 mcp__unipus__* 工具集
 import http from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join as pjoin } from "node:path";
 import { chromium } from "playwright-core";
@@ -316,6 +318,23 @@ async function handle(cmd, q, body) {
       };
       walk(KB_DIR);
       return { total: hits.length, hits: hits.slice(0, Number(q.max || 60)) };
+    }
+    case "kb-rag": {
+      const py = process.env.UNIPUS_PYTHON || "python3";
+      const query = q.query ?? body?.query ?? "";
+      if (!query) return { error: "missing query" };
+      const args = [pjoin(SKILL_ROOT, "tools", "kb_rag.py"), "search", query, "--json", "--top", String(q.top || body?.top || 5)];
+      const bk = q.book ?? body?.book;
+      const ser = q.series ?? body?.series;
+      const u = q.unit ?? body?.unit;
+      const wb = q.wordBank ?? body?.wordBank;
+      if (bk) args.push("--book", String(bk));
+      if (ser) args.push("--series", String(ser));
+      if (u != null && u !== "") args.push("--unit", String(u));
+      if (wb) args.push("--word-bank", String(wb));
+      if (q.full === "1" || body?.full) args.push("--full");
+      const { stdout } = await promisify(execFile)(py, args, { cwd: SKILL_ROOT, maxBuffer: 8 * 1024 * 1024, timeout: 60000 });
+      return JSON.parse(stdout.trim() || "{}");
     }
     case "quit": {
       try { await ctx?.close(); } catch {}

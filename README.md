@@ -11,7 +11,8 @@
 | 能力 | 说明 |
 | --- | --- |
 | 🔍 **答案知识库** | 微信公开答案文章全量转录为 Markdown：新视野（三/四版）、新标准、新编（第四版）、新一代、思辨、现代大学英语、研究生英语等 21 系列，按「单元→小节→题号」组织，grep 即得 |
-| 🧠 **RAG 检索** | `tools/kb_rag.py`：Markdown 按小节分块 + BM25 索引（中文 bigram、英文词项，纯标准库离线），`search` 一条命令按相关性返回小节片段；MCP 工具 `unipus_kb_rag` 同源 |
+| 🧠 **RAG 检索（v2）** | `tools/kb_rag.py`：层级分块 + **SQLite FTS5 BM25F** 索引（纯标准库离线、毫秒级增量同步、支持词库加权与课程代码别名），`search` / MCP `unipus_kb_rag` / `/kb-rag` 同源 |
+| 🤖 **通用自动作答脚本** | `tools/auto_solve.py`：直连本地 RAG 知识库与 `mcp/serve.mjs`，支持单页 `solve-page`、整单元巡航 `run-unit` 与离线自测 `solve-json --self-test`，默认只填不交、带置信度安全闸门 |
 | 🎯 **自动定位作业** | 登录 → 课程 → 教程 → Unit → 小节任务，全程浏览器语义动作，不逆向接口 |
 | ✍️ **拟人化作答** | 逐题回填、≥1.5s 节流、随机抖动，避免「机器人式瞬完」触发风控 |
 | ✅ **三重核查** | 知识库比对 + 代入通顺性检查 + 独立复核，输出审核单；低置信度自动拒绝提交 |
@@ -104,7 +105,8 @@ A: 看 INDEX.md 是否有源链接；有链接就能按 kb-builder.md 让 AI 现
 │   ├── INDEX.md           # 21 系列 / 约 200 本总索引
 │   └── 新编大学英语（第四版）/…
 ├── tools/                 # 建库流水线：目录爬取 / 并发抓取-OCR（kb_pipeline.py）/ 质量校验（verify_kb.py）
-│   ├── kb_rag.py          # RAG 检索层：分块 + BM25 索引 + search/eval（纯标准库离线）
+│   ├── kb_rag.py          # RAG 检索层 v2：层级分块 + SQLite FTS5 BM25F + 增量同步 + 12条eval（纯标准库离线）
+│   ├── auto_solve.py      # 基于本地 RAG 的通用自动作答脚本（solve-page / run-unit / solve-json，默认只填不交）
 │   └── rank_queue.py      # 按「使用人数（热度）」给剩余书目排序 → docs/transcription-queue.json
 ├── mcp/                   # unipus-mcp：浏览器自动化 MCP 服务端（13 工具，可选接入，见 mcp/README.md）
 └── docs/screenshots/      # 界面结构存证

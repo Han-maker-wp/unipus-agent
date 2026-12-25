@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-22T21:03:17",
+ "generated_at": "2026-12-25T14:39:31",
  "metric": "使用人数（热度）= 系列级分档 S>A>B，依据全国高校大学英语课程采用面与 U校园 上架/选课规模；同系列内低册优先、答案优先于课件",
  "series": [
   {
@@ -245,36 +245,6 @@
    "rank": 13,
    "tier": "S",
    "series": "新视野大学英语（第三版）",
-   "book": "新视野大学英语 视听说教程1听力原文",
-   "state": "todo",
-   "status": "⏳",
-   "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=2&sn=87d792af76527d1f754bab3327f5be1b&scene=21",
-   "heat_basis": "上一代主干教材，存量高校仍在用，使用人数大"
-  },
-  {
-   "rank": 14,
-   "tier": "S",
-   "series": "新视野大学英语（第三版）",
-   "book": "新视野大学英语 视听说教程1听力原文",
-   "state": "todo",
-   "status": "⏳",
-   "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=3&sn=3ec24a3def951bf9d2ffa35aa42ff156&scene=21",
-   "heat_basis": "上一代主干教材，存量高校仍在用，使用人数大"
-  },
-  {
-   "rank": 15,
-   "tier": "S",
-   "series": "新视野大学英语（第三版）",
-   "book": "新视野大学英语 视听说教程1听力原文",
-   "state": "todo",
-   "status": "⏳",
-   "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=4&sn=79d6937286d854ef344e32965f611e4b&scene=21",
-   "heat_basis": "上一代主干教材，存量高校仍在用，使用人数大"
-  },
-  {
-   "rank": 16,
-   "tier": "S",
-   "series": "新视野大学英语（第三版）",
    "book": "新视野大学英语 听说教程2答案",
    "state": "todo",
    "status": "⏳",
@@ -282,7 +252,17 @@
    "heat_basis": "上一代主干教材，存量高校仍在用，使用人数大"
   },
   {
-   "rank": 17,
+   "rank": 14,
+   "tier": "S",
+   "series": "新视野大学英语（第三版）",
+   "book": "新视野大学英语 视听说教程2听力原文",
+   "state": "todo",
+   "status": "⏳",
+   "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=2&sn=87d792af76527d1f754bab3327f5be1b&scene=21",
+   "heat_basis": "上一代主干教材，存量高校仍在用，使用人数大"
+  },
+  {
+   "rank": 15,
    "tier": "S",
    "series": "新视野大学英语（第三版）",
    "book": "新视野大学英语 听说教程3答案",
@@ -292,13 +272,33 @@
    "heat_basis": "上一代主干教材，存量高校仍在用，使用人数大"
   },
   {
-   "rank": 18,
+   "rank": 16,
+   "tier": "S",
+   "series": "新视野大学英语（第三版）",
+   "book": "新视野大学英语 视听说教程3听力原文",
+   "state": "todo",
+   "status": "⏳",
+   "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=3&sn=3ec24a3def951bf9d2ffa35aa42ff156&scene=21",
+   "heat_basis": "上一代主干教材，存量高校仍在用，使用人数大"
+  },
+  {
+   "rank": 17,
    "tier": "S",
    "series": "新视野大学英语（第三版）",
    "book": "新视野大学英语 听说教程4答案",
    "state": "todo",
    "status": "⏳",
    "source": "https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247505856&idx=4&sn=dc3d25d0bbdd39657f86f833eef2a393&scene=21",
+   "heat_basis": "上一代主干教材，存量高校仍在用，使用人数大"
+  },
+  {
+   "rank": 18,
+   "tier": "S",
+   "series": "新视野大学英语（第三版）",
+   "book": "新视野大学英语 视听说教程4听力原文",
+   "state": "todo",
+   "status": "⏳",
+   "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247498414&idx=4&sn=79d6937286d854ef344e32965f611e4b&scene=21",
    "heat_basis": "上一代主干教材，存量高校仍在用，使用人数大"
   },
   {
@@ -795,16 +795,6 @@
    "rank": 68,
    "tier": "A",
    "series": "E英语（第二版）",
-   "book": "E英语教程1答案",
-   "state": "todo",
-   "status": "⏳",
-   "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=4&sn=96176e91e0d51f972986f86127ed6ff3&scene=21",
-   "heat_basis": "艺体类/应用型院校常用"
-  },
-  {
-   "rank": 69,
-   "tier": "A",
-   "series": "E英语（第二版）",
    "book": "E英语教程2答案",
    "state": "todo",
    "status": "⏳",
@@ -812,13 +802,23 @@
    "heat_basis": "艺体类/应用型院校常用"
   },
   {
-   "rank": 70,
+   "rank": 69,
    "tier": "A",
    "series": "E英语（第二版）",
    "book": "E英语教程3答案",
    "state": "todo",
    "status": "⏳",
    "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=3&sn=4352e034a86cb345c4f5e83afdd370c5&scene=21",
+   "heat_basis": "艺体类/应用型院校常用"
+  },
+  {
+   "rank": 70,
+   "tier": "A",
+   "series": "E英语（第二版）",
+   "book": "E英语教程4答案",
+   "state": "todo",
+   "status": "⏳",
+   "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247494358&idx=4&sn=96176e91e0d51f972986f86127ed6ff3&scene=21",
    "heat_basis": "艺体类/应用型院校常用"
   },
   {
@@ -1575,7 +1575,7 @@
    "rank": 146,
    "tier": "B",
    "series": "新探索研究生英语",
-   "book": "新探索研究生英语 视听说教程课件（提高级",
+   "book": "新探索研究生英语 视听说教程课件（提高级）",
    "state": "todo",
    "status": "⏳",
    "source": "https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247492162&idx=4&sn=eca92b36aa8fdf2969f0ec2fd5993013&scene=21",
