@@ -170,6 +170,28 @@ async function handle(cmd, q, body) {
       if (/resource-detail/.test(page.url())) lastDetailUrl = page.url();
       return { ok: true, matched, url: page.url(), newTab: !!nav?.newTab };
     }
+    case "units-info": {
+      const p = await ensureBrowser();
+      if (!p.url().includes("resource-detail")) return { ok: false, reason: "当前不在教程详情页", url: p.url() };
+      const units = await p.evaluate(() => {
+        const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+        const tabs = [...document.querySelectorAll("[class*=tabItemContainer], [role=tab]")];
+        const out = [];
+        const seen = new Set();
+        for (const t of tabs) {
+          if (t.offsetParent === null) continue;
+          const txt = clean(t.innerText);
+          const m = txt.match(/^Unit\s*(\d+)\b(.*)$/i);
+          if (!m) continue;
+          const num = Number(m[1]);
+          if (seen.has(num)) continue;
+          seen.add(num);
+          out.push({ unit: num, label: txt });
+        }
+        return out.sort((a, b) => a.unit - b.unit);
+      });
+      return { ok: true, units };
+    }
     case "tasks": {
       const p = await ensureBrowser();
       if (!p.url().includes("resource-detail")) return { ok: false, reason: "当前不在教程详情页", url: p.url() };

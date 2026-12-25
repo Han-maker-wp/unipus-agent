@@ -17,5 +17,6 @@ Desktop.ini
 __pycache__/
 *.pyc
 
-# Web runtime SQLite
+# Web runtime SQLite & personal payment QR codes (never commit to public repo)
 web/data/
+web/static/pay/

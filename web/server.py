@@ -81,10 +81,10 @@ PLANS = [
 ]
 
 PAYMENT_CHANNELS = [
-    {"id": "card_key", "name": "卡密兑换", "ready": True, "note": "已启用，输入卡密即时到账（最适合个人零资质起步）"},
-    {"id": "alipay", "name": "支付宝当面付", "ready": False, "note": "个人可申请免营业执照，填入 APPID 与密钥即可自动回调到账"},
-    {"id": "wechat", "name": "微信 Native 支付", "ready": False, "note": "已预留标准订单与异步回调接口，接入商户号后启用"},
-    {"id": "epay", "name": "聚合易支付", "ready": False, "note": "填入易支付网关 URL / PID / KEY 即可同时支持微信与支付宝"},
+    {"id": "wechat_qr", "name": "微信个人收款码", "ready": True, "note": "已上线！扫码转账备注本站用户名，管理员核对后到账或发卡密"},
+    {"id": "alipay_qr", "name": "支付宝个人收款码", "ready": True, "note": "已上线！扫码转账备注本站用户名，管理员核对后到账或发卡密"},
+    {"id": "card_key", "name": "卡密即时兑换", "ready": True, "note": "已启用，输入卡密 0 秒自动到账"},
+    {"id": "alipay", "name": "支付宝当面付（全自动）", "ready": False, "note": "已预留标准订单与异步回调接口，后续填入 APPID/密钥即可无人值守到账"},
 ]
 
 # 仅内存保存待执行任务的 U校园凭据，登录完成或任务结束立刻擦除，绝不写盘
@@ -197,7 +197,7 @@ def init_app_db():
             unit_spec TEXT NOT NULL DEFAULT '1',
             mode TEXT NOT NULL DEFAULT 'auto_submit',
             stay_min REAL NOT NULL DEFAULT 0.0,
-            unit_stay_min REAL NOT NULL DEFAULT 10.0,
+            unit_stay_min REAL NOT NULL DEFAULT 0.0,
             required_only INTEGER NOT NULL DEFAULT 1,
             include_done INTEGER NOT NULL DEFAULT 0,
             task_limit INTEGER NOT NULL DEFAULT 0,
@@ -227,7 +227,7 @@ def init_app_db():
     if "site_user_id" not in job_cols:
         conn.execute("ALTER TABLE jobs ADD COLUMN site_user_id TEXT NOT NULL DEFAULT ''")
     if "unit_stay_min" not in job_cols:
-        conn.execute("ALTER TABLE jobs ADD COLUMN unit_stay_min REAL NOT NULL DEFAULT 10.0")
+        conn.execute("ALTER TABLE jobs ADD COLUMN unit_stay_min REAL NOT NULL DEFAULT 0.0")
     if "required_only" not in job_cols:
         conn.execute("ALTER TABLE jobs ADD COLUMN required_only INTEGER NOT NULL DEFAULT 1")
 
@@ -487,7 +487,7 @@ def run_job_execution(job_id: str):
     do_fill = mode in ("fill", "auto_submit")
     auto_submit = mode == "auto_submit"
     stay_min = max(0.0, min(10.0, float(job["stay_min"] or 0.0)))
-    unit_stay_min = max(0.0, min(60.0, float(job.get("unit_stay_min") if job.get("unit_stay_min") is not None else 10.0)))
+    unit_stay_min = max(0.0, min(30.0, float(job.get("unit_stay_min") if job.get("unit_stay_min") is not None else 0.0)))
     required_only = bool(job.get("required_only", 1))
     include_done = bool(job["include_done"])
     task_limit = int(job["task_limit"] or 0)
@@ -577,6 +577,7 @@ def run_job_execution(job_id: str):
         rag_conn = kb_rag.open_db()
         try:
             all_queue = []
+            empty_units = []
             for u in units:
                 if job_id in _CANCEL_FLAGS:
                     break
@@ -586,6 +587,7 @@ def run_job_execution(job_id: str):
                 tr = drive.call("tasks", unit=u, timeout=90)
                 if not tr.get("ok"):
                     append_log(job_id, f"Unit {u} 读取任务列表失败：{tr.get('reason') or tr}", "warn")
+                    empty_units.append(u)
                     continue
                 raw_data = tr.get("data") or {}
                 sections = raw_data.get("sections", []) if isinstance(raw_data, dict) else raw_data
@@ -614,10 +616,30 @@ def run_job_execution(job_id: str):
                             "state": t.get("state", ""),
                         })
                         u_cnt += 1
+                if u_cnt == 0:
+                    empty_units.append(u)
                 append_log(
                     job_id,
                     f"Unit {u} 共 {raw_cnt} 项：已跳过非必修 {opt_skipped} 项，可执行{'必修' if required_only else ''}任务 {u_cnt} 项",
                 )
+
+            # 对没有可执行必修任务的空单元自动退回对应额度（绝不让用户白花钱）
+            if empty_units and job.get("credit_cost", 0) > 0 and job.get("site_user_id"):
+                refund_u = min(len(empty_units), int(job["credit_cost"]))
+                if refund_u > 0:
+                    rc = open_app_db()
+                    rc.execute(
+                        "UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?",
+                        (refund_u, now_iso(), job["site_user_id"]),
+                    )
+                    rc.execute(
+                        "UPDATE jobs SET credit_cost = credit_cost - ? WHERE id=?",
+                        (refund_u, job_id),
+                    )
+                    rc.commit()
+                    rc.close()
+                    job["credit_cost"] -= refund_u
+                    append_log(job_id, f"Unit {empty_units} 无可执行必修任务，已自动退回 {refund_u} 单元额度。")
 
             if task_limit > 0:
                 all_queue = all_queue[:task_limit]
@@ -1180,7 +1202,7 @@ class UnipusHandler(BaseHTTPRequestHandler):
             if mode not in ("preview", "fill", "auto_submit"):
                 mode = "auto_submit"
             stay_min = max(0.0, min(10.0, float(body.get("stay_min") or 0.0)))
-            unit_stay_min = max(0.0, min(60.0, float(body.get("unit_stay_min") if body.get("unit_stay_min") is not None else 10.0)))
+            unit_stay_min = max(0.0, min(30.0, float(body.get("unit_stay_min") if body.get("unit_stay_min") is not None else 0.0)))
             required_only = 1 if body.get("required_only", True) else 0
             include_done = 1 if body.get("include_done") else 0
             task_limit = max(0, min(50, int(body.get("task_limit") or 0)))
@@ -1253,6 +1275,101 @@ class UnipusHandler(BaseHTTPRequestHandler):
                 conn.commit()
             conn.close()
             return self._send_json({"ok": True, "job_id": job_id})
+
+        if path == "/api/courses/scan-units":
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录账号后再扫描课程必修目录"}, 401)
+            account = str(body.get("account") or "").strip()
+            password = str(body.get("password") or "")
+            course_name = str(body.get("course_name") or "").strip()
+            if not account or not password:
+                return self._send_json({"ok": False, "error": "请先输入 U校园账号与密码"}, 400)
+            if _ACTIVE_JOB_ID is not None:
+                return self._send_json({"ok": False, "error": "当前队列有任务正在执行，请稍候片刻再扫描目录"}, 429)
+            if not _PROBE_LOCK.acquire(blocking=False):
+                return self._send_json({"ok": False, "error": "已有探测请求进行中，请稍候"}, 429)
+            proc = drive = prof = None
+            try:
+                proc, drive, prof = start_ephemeral_driver("scanu")
+                st = drive.call("status", timeout=45)
+                if not st.get("loggedIn"):
+                    lr = drive.call("login", body={"username": account, "password": password}, timeout=45)
+                    password = ""
+                    if lr.get("needHuman"):
+                        return self._send_json({"ok": False, "error": "触发登录验证码，请稍后再试"}, 403)
+                    if not lr.get("loggedIn"):
+                        hint = (lr.get("bodyText0") or lr.get("reason") or "登录失败").strip()[:120]
+                        return self._send_json({"ok": False, "error": f"登录未通过：{hint}"}, 401)
+                else:
+                    password = ""
+
+                if not course_name:
+                    cr = drive.call("courses", timeout=45)
+                    courses = _flatten_courses_data(cr.get("data"))
+                    active = [c for c in courses if not c.get("expired")]
+                    pick = active[0] if active else (courses[0] if courses else None)
+                    if not pick:
+                        return self._send_json({"ok": False, "error": "未找到可用课程"}, 404)
+                    course_name = pick["title"]
+
+                oc = drive.call("open-course", book=course_name, timeout=75)
+                if not oc.get("ok"):
+                    return self._send_json({"ok": False, "error": f"进入课程失败：{oc.get('reason') or oc}"}, 400)
+
+                matched_title = (oc.get("matched") or {}).get("title") or course_name
+                suggested_book = match_kb_book_for_course(matched_title, oc.get("url", ""))
+
+                ui = drive.call("units-info", timeout=30)
+                unit_tabs = (ui.get("units") or []) if ui.get("ok") else []
+                if not unit_tabs:
+                    unit_tabs = [{"unit": i, "label": f"Unit {i}"} for i in range(1, 9)]
+
+                scanned = []
+                for ut in unit_tabs[:16]:
+                    u_num = int(ut["unit"])
+                    tr = drive.call("tasks", unit=u_num, timeout=45)
+                    if not tr.get("ok"):
+                        continue
+                    raw_data = tr.get("data") or {}
+                    sections = raw_data.get("sections", []) if isinstance(raw_data, dict) else raw_data
+                    req_total = req_todo = req_done = opt_total = total_t = 0
+                    for sec in sections:
+                        sec_name = sec.get("section", "")
+                        for t in sec.get("tasks", []):
+                            total_t += 1
+                            title = (t.get("title") or "").strip()
+                            if t.get("tag") == "必修":
+                                req_total += 1
+                                if t.get("state") == "已完成":
+                                    req_done += 1
+                                elif t.get("state") != "已锁定" and not (auto_solve.HUMAN_TASK_RE.search(title) or auto_solve.HUMAN_TASK_RE.search(sec_name)):
+                                    req_todo += 1
+                            else:
+                                opt_total += 1
+                    scanned.append({
+                        "unit": u_num,
+                        "label": ut.get("label") or f"Unit {u_num}",
+                        "total_tasks": total_t,
+                        "required_total": req_total,
+                        "required_todo": req_todo,
+                        "required_done": req_done,
+                        "optional_total": opt_total,
+                        "has_required": req_total > 0,
+                    })
+                return self._send_json({
+                    "ok": True,
+                    "course": matched_title,
+                    "suggested_book": suggested_book,
+                    "units": scanned,
+                })
+            except Exception as e:
+                return self._send_json({"ok": False, "error": str(e)}, 500)
+            finally:
+                password = ""
+                if proc and drive and prof:
+                    stop_ephemeral_driver(proc, drive, prof)
+                _PROBE_LOCK.release()
 
         if path == "/api/courses/probe":
             user = self._get_current_user()
@@ -1358,8 +1475,13 @@ class UnipusHandler(BaseHTTPRequestHandler):
                 "order_no": order_no,
                 "plan": {**plan, "name": plan_label, "credits": total_credits, "amount_fen": total_fen, "price_label": f"¥{total_fen / 100:.2f}"},
                 "channel": channel,
-                "gateway_ready": False,
-                "message": "订单已生成！当前为支付网关预留态：后续接入支付宝当面付或易支付商户参数后将在此展示收款码并自动回调到账；当前可直接使用下方卡密兑换。",
+                "gateway_ready": True,
+                "qr_codes": {
+                    "wechat": "./pay/wechat.png",
+                    "alipay": "./pay/alipay.png",
+                },
+                "remark_hint": user["username"],
+                "message": f"订单已生成！请使用微信或支付宝扫码支付 ¥{total_fen / 100:.2f}，并在转账备注填写用户名「{user['username']}」或订单号，核对后即刻到账。",
             }, 201)
 
         m_wh = re.match(r"^/api/billing/webhook/([a-zA-Z0-9_-]+)$", path)
@@ -1418,9 +1540,41 @@ def main():
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--mint-code", type=int, default=0, help="生成指定额度的卡密并退出")
     ap.add_argument("--count", type=int, default=1, help="配合 --mint-code 批量生成张数")
+    ap.add_argument("--list-orders", action="store_true", help="查看最近订单（含待核对收款订单）")
+    ap.add_argument("--approve-order", default="", help="手动确认收款订单并给对应账号到账")
     args = ap.parse_args()
 
     init_app_db()
+
+    if args.list_orders:
+        conn = open_app_db()
+        rows = conn.execute(
+            "SELECT o.order_no, u.username, o.plan_name, o.amount_fen, o.credits, o.channel, o.status, o.created_at "
+            "FROM orders o LEFT JOIN site_users u ON u.id = o.site_user_id ORDER BY o.created_at DESC LIMIT 20"
+        ).fetchall()
+        conn.close()
+        for r in rows:
+            print(f"{r['order_no']} | {r['username'] or '-'} | {r['plan_name']} | ¥{r['amount_fen']/100:.2f} (+{r['credits']}单元) | {r['status']} | {r['created_at']}")
+        return
+
+    if args.approve_order:
+        ono = args.approve_order.strip()
+        conn = open_app_db()
+        orow = conn.execute("SELECT * FROM orders WHERE order_no=?", (ono,)).fetchone()
+        if not orow:
+            print(f"订单不存在：{ono}")
+            return
+        if orow["status"] == "paid":
+            print(f"订单 {ono} 已经到账，无需重复操作")
+            return
+        ts = now_iso()
+        conn.execute("UPDATE orders SET status='paid', paid_at=? WHERE order_no=?", (ts, ono))
+        if orow["site_user_id"]:
+            conn.execute("UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?", (orow["credits"], ts, orow["site_user_id"]))
+        conn.commit()
+        conn.close()
+        print(f"✅ 订单 {ono} 已确认收款，已到账 +{orow['credits']} 单元！")
+        return
 
     if args.mint_code > 0:
         n = max(1, min(100, args.count))

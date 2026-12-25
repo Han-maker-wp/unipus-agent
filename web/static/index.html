@@ -170,18 +170,28 @@
             </div>
 
             <fieldset class="range-fieldset">
-              <legend>目标单元区间 <span class="req" aria-hidden="true">*</span> <span id="unit-count-label" class="range-summary tabular-nums">（共 1 个单元）</span></legend>
-              <div class="unit-range-row">
-                <div class="unit-select-wrap">
+              <div class="unit-fieldset-head">
+                <legend>目标单元（多选） <span class="req" aria-hidden="true">*</span> <span id="unit-count-label" class="range-summary tabular-nums">（已选 1 个单元）</span></legend>
+                <button type="button" class="btn-tonal btn-sm" id="btn-scan-units">扫描必修目录</button>
+              </div>
+              <span id="unit-scan-hint" class="hint">建议先点「扫描必修目录」，精准识别哪些单元含老师设定的必修任务并自动勾选；未扫描时也可按区间手选（无必修的空单元自动退额）。</span>
+
+              <div class="unit-toolbar">
+                <div class="unit-range-mini">
                   <label for="unit-start" class="visually-hidden">起始单元</label>
                   <select id="unit-start" name="unit_start"></select>
-                </div>
-                <span class="range-sep" aria-hidden="true">至</span>
-                <div class="unit-select-wrap">
+                  <span class="range-sep" aria-hidden="true">至</span>
                   <label for="unit-end" class="visually-hidden">结束单元</label>
                   <select id="unit-end" name="unit_end"></select>
                 </div>
+                <div class="unit-toolbar-actions">
+                  <button type="button" class="icon-btn" id="btn-apply-range">勾选区间</button>
+                  <button type="button" class="icon-btn" id="btn-select-required" hidden>仅选待做必修</button>
+                  <button type="button" class="icon-btn" id="btn-clear-units">清空</button>
+                </div>
               </div>
+
+              <div class="unit-grid" id="unit-grid" role="group" aria-label="目标单元多选列表"></div>
             </fieldset>
 
             <fieldset class="mode-fieldset">
@@ -203,8 +213,8 @@
             <div class="field-row">
               <div class="field">
                 <label for="unit-stay-min">单元学习停留时间（分钟）</label>
-                <span id="unit-stay-hint" class="hint">默认 10 分钟，答完本单元后自动心跳保活补足剩余时长。</span>
-                <input type="number" id="unit-stay-min" name="unit_stay_min" min="0" max="60" step="1" value="10" aria-describedby="unit-stay-hint">
+                <span id="unit-stay-hint" class="hint">默认 0（不停留），最高可设 30 分钟；大于 0 时答完本单元自动补足剩余学习时长。</span>
+                <input type="number" id="unit-stay-min" name="unit_stay_min" min="0" max="30" step="1" value="0" aria-describedby="unit-stay-hint">
               </div>
               <div class="field">
                 <label for="stay-min">单节额外停留时间（分钟）</label>
@@ -371,14 +381,34 @@
         </div>
 
         <div class="surface-block">
-          <h2 class="section-title">支付渠道接入状态</h2>
-          <p class="section-desc">订单流水与 HMAC-SHA256 签名异步回调接口已就绪，接入个人当面付或易支付参数即可自动回调到账。</p>
-          <ul class="channel-list" id="channel-list"></ul>
+          <h2 class="section-title">扫码支付通道（微信 / 支付宝）</h2>
+          <p class="section-desc">先在左侧选择方案生成订单，再用微信或支付宝扫码支付对应金额，转账备注填写你的本站用户名或订单号，核对后即刻到账。</p>
+
+          <div class="qr-grid">
+            <figure class="qr-card qr-wechat">
+              <div class="qr-frame">
+                <img src="./pay/wechat.png" alt="微信收款二维码" width="180" height="180" loading="lazy">
+              </div>
+              <figcaption>
+                <span class="qr-title">微信支付</span>
+                <span class="qr-sub">打开微信扫一扫</span>
+              </figcaption>
+            </figure>
+            <figure class="qr-card qr-alipay">
+              <div class="qr-frame">
+                <img src="./pay/alipay.png" alt="支付宝收款二维码" width="180" height="180" loading="lazy">
+              </div>
+              <figcaption>
+                <span class="qr-title">支付宝</span>
+                <span class="qr-sub">打开支付宝扫一扫</span>
+              </figcaption>
+            </figure>
+          </div>
 
           <div class="divider"></div>
 
           <h2 class="section-title">我的充值订单</h2>
-          <div tabindex="0" role="region" aria-labelledby="orders-caption" class="table-wrapper">
+          <div tabindex="0" role="region" aria-labelledby="orders-caption" class="table-wrapper" style="margin-top: 12px;">
             <table class="data-table" id="orders-table">
               <caption id="orders-caption" class="visually-hidden">当前账户充值订单列表</caption>
               <thead>
@@ -394,6 +424,11 @@
               </tbody>
             </table>
           </div>
+
+          <div class="divider"></div>
+
+          <h2 class="section-title" style="margin-bottom: 10px;">渠道接入状态</h2>
+          <ul class="channel-list" id="channel-list"></ul>
         </div>
       </div>
     </section>

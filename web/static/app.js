@@ -41,27 +41,200 @@
     if (e.key === 'color-scheme') applySchemeMeta(e.newValue || 'light dark');
   });
 
-  // ---------------- 1. 单元区间选择器（Unit 1 ~ Unit 16） ----------------
+  // ---------------- 1. 多选目标单元 + 扫描必修目录 ----------------
   const uStart = $('unit-start');
   const uEnd = $('unit-end');
   const uCountLabel = $('unit-count-label');
+  const unitGrid = $('unit-grid');
+  let scannedUnitsData = null; // [{unit, label, total_tasks, required_total, required_todo, required_done, optional_total, has_required}]
 
-  for (let i = 1; i <= 16; i++) {
-    uStart.add(new Option(`Unit ${i}`, String(i)));
-    uEnd.add(new Option(`Unit ${i}`, String(i)));
+  function populateRangeSelects(unitNums) {
+    const nums = unitNums && unitNums.length ? unitNums : [1, 2, 3, 4, 5, 6, 7, 8];
+    const prevA = Number(uStart.value) || nums[0];
+    const prevB = Number(uEnd.value) || nums[nums.length - 1];
+    uStart.innerHTML = '';
+    uEnd.innerHTML = '';
+    nums.forEach((n) => {
+      uStart.add(new Option(`Unit ${n}`, String(n)));
+      uEnd.add(new Option(`Unit ${n}`, String(n)));
+    });
+    uStart.value = nums.includes(prevA) ? String(prevA) : String(nums[0]);
+    uEnd.value = nums.includes(prevB) ? String(prevB) : String(nums[nums.length - 1]);
   }
+
+  function getSelectedUnits() {
+    return [...unitGrid.querySelectorAll('.unit-cb:checked')]
+      .map((cb) => Number(cb.value))
+      .filter((n) => Number.isFinite(n))
+      .sort((a, b) => a - b);
+  }
+
+  function updateUnitCountLabel() {
+    const selected = getSelectedUnits();
+    const mode = document.querySelector('input[name="mode"]:checked')?.value || 'auto_submit';
+    const costNote = mode === 'preview' ? '预演免费' : `预计 ${selected.length} 额度`;
+    uCountLabel.textContent = selected.length
+      ? `（已选 ${selected.length} 个单元 · ${costNote}）`
+      : '（未选择单元）';
+  }
+
+  function renderUnitGrid(unitsList, defaultCheckedSet) {
+    const items = unitsList || Array.from({ length: 8 }, (_, idx) => ({
+      unit: idx + 1,
+      label: `Unit ${idx + 1}`,
+      scanned: false,
+    }));
+    unitGrid.innerHTML = items.map((u) => {
+      const checked = defaultCheckedSet.has(u.unit) ? 'checked' : '';
+      let cls = '';
+      let sub = '未扫描 · 手动勾选';
+      if (u.scanned !== false && typeof u.required_total === 'number') {
+        if (u.required_todo > 0) {
+          cls = 'has-todo';
+          sub = `待做 ${u.required_todo} / ${u.required_total} 项必修`;
+        } else if (u.required_total > 0) {
+          cls = 'all-done';
+          sub = `必修已完成 (${u.required_done})`;
+        } else {
+          cls = 'no-req';
+          sub = u.optional_total > 0 ? `无必修（选修 ${u.optional_total}）` : '无必修任务';
+        }
+      }
+      return `
+        <label class="unit-chip ${cls}">
+          <input type="checkbox" class="unit-cb" value="${u.unit}" ${checked}>
+          <span class="unit-chip-body">
+            <span class="unit-chip-title">Unit ${u.unit}</span>
+            <span class="unit-chip-sub">${esc(sub)}</span>
+          </span>
+        </label>
+      `;
+    }).join('');
+    unitGrid.querySelectorAll('.unit-cb').forEach((cb) => {
+      cb.addEventListener('change', updateUnitCountLabel);
+    });
+    updateUnitCountLabel();
+  }
+
+  // 初始化默认 1~8 单元，默认勾选 Unit 1
+  populateRangeSelects([1, 2, 3, 4, 5, 6, 7, 8]);
   uStart.value = '1';
   uEnd.value = '1';
+  renderUnitGrid(null, new Set([1]));
 
-  const syncUnitRange = (changed) => {
-    let a = Number(uStart.value);
-    let b = Number(uEnd.value);
-    if (changed === 'start' && b < a) { uEnd.value = String(a); b = a; }
-    else if (changed === 'end' && a > b) { uStart.value = String(b); a = b; }
-    uCountLabel.textContent = `（共 ${b - a + 1} 个单元）`;
-  };
-  uStart.addEventListener('change', () => syncUnitRange('start'));
-  uEnd.addEventListener('change', () => syncUnitRange('end'));
+  uStart.addEventListener('change', () => {
+    if (Number(uEnd.value) < Number(uStart.value)) uEnd.value = uStart.value;
+  });
+  uEnd.addEventListener('change', () => {
+    if (Number(uStart.value) > Number(uEnd.value)) uStart.value = uEnd.value;
+  });
+
+  $('btn-apply-range').addEventListener('click', () => {
+    const a = Number(uStart.value);
+    const b = Number(uEnd.value);
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    const skipEmpty = Boolean(scannedUnitsData);
+    unitGrid.querySelectorAll('.unit-cb').forEach((cb) => {
+      const n = Number(cb.value);
+      if (n < lo || n > hi) {
+        cb.checked = false;
+        return;
+      }
+      if (skipEmpty) {
+        const info = scannedUnitsData.find((x) => x.unit === n);
+        cb.checked = info ? info.required_total > 0 : true;
+      } else {
+        cb.checked = true;
+      }
+    });
+    updateUnitCountLabel();
+  });
+
+  $('btn-select-required').addEventListener('click', () => {
+    if (!scannedUnitsData) return;
+    const todoSet = new Set(scannedUnitsData.filter((u) => u.required_todo > 0).map((u) => u.unit));
+    const fallbackSet = todoSet.size ? todoSet : new Set(scannedUnitsData.filter((u) => u.required_total > 0).map((u) => u.unit));
+    unitGrid.querySelectorAll('.unit-cb').forEach((cb) => {
+      cb.checked = fallbackSet.has(Number(cb.value));
+    });
+    updateUnitCountLabel();
+  });
+
+  $('btn-clear-units').addEventListener('click', () => {
+    unitGrid.querySelectorAll('.unit-cb').forEach((cb) => { cb.checked = false; });
+    updateUnitCountLabel();
+  });
+
+  document.querySelectorAll('input[name="mode"]').forEach((r) => {
+    r.addEventListener('change', updateUnitCountLabel);
+  });
+
+  // 扫描必修目录按钮
+  $('btn-scan-units').addEventListener('click', async () => {
+    if (!currentUser) {
+      openAuthModal('login', '扫描课程必修目录需要先登录或注册账号。');
+      return;
+    }
+    const account = $('account').value.trim();
+    const password = $('password').value;
+    if (!account || !password) {
+      showBanner($('form-feedback'), '扫描必修目录需要先填写 U校园账号和密码。', 'err');
+      return;
+    }
+    const btn = $('btn-scan-units');
+    btn.disabled = true;
+    btn.textContent = '扫描中...';
+    showBanner($('form-feedback'), '正在登录 U校园逐单元扫描老师设定的必修任务（约 20–35 秒），请稍候...', 'info');
+    try {
+      const r = await fetch('./api/courses/scan-units', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          account,
+          password,
+          course_name: $('course-name').value.trim(),
+        }),
+      });
+      const d = await r.json();
+      if (r.status === 401 && d.need_auth) {
+        openAuthModal('login', d.error);
+        return;
+      }
+      if (!d.ok) {
+        showBanner($('form-feedback'), d.error || '扫描必修目录失败', 'err');
+        return;
+      }
+      if (d.course && !$('course-name').value.trim()) $('course-name').value = d.course;
+      if (d.suggested_book && !$('book-query').value.trim()) $('book-query').value = d.suggested_book;
+
+      scannedUnitsData = d.units || [];
+      const nums = scannedUnitsData.map((u) => u.unit);
+      populateRangeSelects(nums);
+
+      const todoUnits = scannedUnitsData.filter((u) => u.required_todo > 0);
+      const reqUnits = scannedUnitsData.filter((u) => u.required_total > 0);
+      const defaultChecked = new Set(todoUnits.map((u) => u.unit));
+      renderUnitGrid(scannedUnitsData, defaultChecked);
+      $('btn-select-required').hidden = false;
+
+      if (todoUnits.length > 0) {
+        $('unit-scan-hint').textContent = `已扫描《${d.course}》：共 ${scannedUnitsData.length} 个单元，${reqUnits.length} 个含必修任务，其中 ${todoUnits.length} 个有待做必修，已自动为你勾选（也可手动增删）。`;
+        showBanner($('form-feedback'), `扫描完成！已自动勾选 ${todoUnits.length} 个含待做必修任务的单元，无必修单元已自动排除。`, 'ok');
+      } else if (reqUnits.length > 0) {
+        $('unit-scan-hint').textContent = `已扫描《${d.course}》：${reqUnits.length} 个必修单元均已完成！如需用预演模式复核，可手动勾选对应单元并勾选「包含已完成任务」。`;
+        showBanner($('form-feedback'), `扫描完成：《${d.course}》的全部 ${reqUnits.length} 个必修单元都已完成啦！`, 'ok');
+      } else {
+        $('unit-scan-hint').textContent = `已扫描《${d.course}》：共 ${scannedUnitsData.length} 个单元，未检测到老师标记的「必修」任务。`;
+        showBanner($('form-feedback'), `扫描完成，未检测到标记为「必修」的任务；如需做选修题，可取消勾选下方「仅做必修」。`, 'info');
+      }
+    } catch (err) {
+      showBanner($('form-feedback'), '扫描异常：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '扫描必修目录';
+    }
+  });
 
   // ---------------- 2. 无障碍交互后校验同步 ----------------
   const announcer = document.createElement('div');
@@ -487,16 +660,36 @@
         return;
       }
       refreshBalance();
-      openModal('充值订单已创建（支付通道预留）', `
-        <p><strong>订单号：</strong>${esc(d.order_no)}</p>
-        <p><strong>套餐：</strong>${esc(d.plan.name)}（+${esc(d.plan.credits)} 单元 · ${esc(d.plan.price_label)}）</p>
-        <p style="color: var(--text-muted); margin-top: 10px;">${esc(d.message)}</p>
-        <div class="review-card" style="margin-top: 14px;">
-          <div class="review-head"><span>卡密体验提示</span><span>即时可用</span></div>
-          <p style="margin: 0; font-size: var(--text-sm); color: var(--text-muted);">
-            你可以在下方卡密框输入体验卡密 <code>VIVO-DEMO-2026</code> 验证加额闭环；配置支付宝当面付或易支付密钥后此处将展示实时收款码。
-          </p>
+      const remark = d.remark_hint || currentUser?.username || d.order_no;
+      openModal(`订单已创建 · 请扫码支付 ${d.plan.price_label}`, `
+        <p><strong>订单号：</strong><code>${esc(d.order_no)}</code></p>
+        <p><strong>套餐：</strong>${esc(d.plan.name)}（+${esc(d.plan.credits)} 单元 · <strong>${esc(d.plan.price_label)}</strong>）</p>
+        <div class="order-remark-box">
+          <strong>转账备注请填写：</strong><code>${esc(remark)}</code>（或订单号 <code>${esc(d.order_no)}</code>），便于站长快速核对并即刻为你的账户加额。
         </div>
+        <div class="qr-grid">
+          <figure class="qr-card qr-wechat">
+            <div class="qr-frame">
+              <img src="${esc(d.qr_codes?.wechat || './pay/wechat.png')}" alt="微信收款二维码" width="160" height="160">
+            </div>
+            <figcaption>
+              <span class="qr-title">微信支付</span>
+              <span class="qr-sub">扫码支付 ${esc(d.plan.price_label)}</span>
+            </figcaption>
+          </figure>
+          <figure class="qr-card qr-alipay">
+            <div class="qr-frame">
+              <img src="${esc(d.qr_codes?.alipay || './pay/alipay.png')}" alt="支付宝收款二维码" width="160" height="160">
+            </div>
+            <figcaption>
+              <span class="qr-title">支付宝</span>
+              <span class="qr-sub">扫码支付 ${esc(d.plan.price_label)}</span>
+            </figcaption>
+          </figure>
+        </div>
+        <p style="color: var(--text-muted); font-size: var(--text-sm); margin-top: 14px;">
+          付款完成后可关闭此窗等待余额刷新；若有站长发放的激活卡密，也可直接在页面下方兑换即时到账。
+        </p>
       `);
     } catch (e) {
       showBanner($('redeem-feedback'), '网络异常：' + e.message, 'err');
@@ -583,7 +776,11 @@
           $('course-name').value = item.dataset.title;
           $('book-query').value = item.dataset.book;
           listEl.hidden = true;
-          showBanner($('form-feedback'), `已选定课程《${item.dataset.title}》，自动匹配知识库：${item.dataset.book}`, 'ok');
+          scannedUnitsData = null;
+          $('btn-select-required').hidden = true;
+          $('unit-scan-hint').textContent = `已选课程《${item.dataset.title}》，点击上方「扫描必修目录」即可精准查看每个单元的必修任务分布。`;
+          renderUnitGrid(null, new Set([1]));
+          showBanner($('form-feedback'), `已选定课程《${item.dataset.title}》，可点击「扫描必修目录」自动勾选必修单元。`, 'ok');
         });
       });
       showBanner($('form-feedback'), `成功读取 ${d.courses.length} 门课程，请点击上方列表选择。`, 'ok');
@@ -670,9 +867,12 @@
       return;
     }
     const fd = new FormData(form);
-    const a = Number(uStart.value);
-    const b = Number(uEnd.value);
-    const unitSpec = a === b ? String(a) : `${a}-${b}`;
+    const selectedUnits = getSelectedUnits();
+    if (!selectedUnits.length) {
+      showBanner($('form-feedback'), '请至少勾选 1 个目标单元（或先点击「扫描必修目录」）。', 'err');
+      return;
+    }
+    const unitSpec = selectedUnits.join(',');
 
     const payload = {
       account: fd.get('account'),
@@ -681,7 +881,7 @@
       book_query: fd.get('book_query'),
       unit_spec: unitSpec,
       mode: fd.get('mode'),
-      unit_stay_min: Number(fd.get('unit_stay_min') ?? 10),
+      unit_stay_min: Number(fd.get('unit_stay_min') || 0),
       stay_min: Number(fd.get('stay_min') || 0),
       required_only: $('required-only').checked,
       include_done: $('include-done').checked,
