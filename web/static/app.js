@@ -4,7 +4,9 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  // ---------------- 0. Google 风格明暗主题切换（遵循 Modern Web Guidance 二态回退系统逻辑） ----------------
+  let currentUser = null;
+
+  // ---------------- 0. Google 风格明暗主题切换 ----------------
   const schemeMeta = document.querySelector('meta[name="color-scheme"]');
   const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -54,15 +56,9 @@
   const syncUnitRange = (changed) => {
     let a = Number(uStart.value);
     let b = Number(uEnd.value);
-    if (changed === 'start' && b < a) {
-      uEnd.value = String(a);
-      b = a;
-    } else if (changed === 'end' && a > b) {
-      uStart.value = String(b);
-      a = b;
-    }
-    const cnt = b - a + 1;
-    uCountLabel.textContent = `（共 ${cnt} 个单元）`;
+    if (changed === 'start' && b < a) { uEnd.value = String(a); b = a; }
+    else if (changed === 'end' && a > b) { uStart.value = String(b); a = b; }
+    uCountLabel.textContent = `（共 ${b - a + 1} 个单元）`;
   };
   uStart.addEventListener('change', () => syncUnitRange('start'));
   uEnd.addEventListener('change', () => syncUnitRange('end'));
@@ -129,44 +125,198 @@
   }, true);
 
   // ---------------- 3. 原生 Dialog + Light-Dismiss 回退 ----------------
+  const bindDialogLightDismiss = (dlg) => {
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      dlg.addEventListener('click', (ev) => {
+        if (ev.target !== dlg) return;
+        const r = dlg.getBoundingClientRect();
+        const inside = r.top <= ev.clientY && ev.clientY <= r.top + r.height && r.left <= ev.clientX && ev.clientX <= r.left + r.width;
+        if (!inside) dlg.close();
+      });
+    }
+  };
+
   const detailDialog = $('detail-dialog');
-  const dialogTitle = $('dialog-title');
-  const dialogBody = $('dialog-body');
+  const authDialog = $('auth-dialog');
+  bindDialogLightDismiss(detailDialog);
+  bindDialogLightDismiss(authDialog);
+
   $('dialog-close').addEventListener('click', () => detailDialog.close());
-  if (!('closedBy' in HTMLDialogElement.prototype)) {
-    detailDialog.addEventListener('click', (ev) => {
-      if (ev.target !== detailDialog) return;
-      const r = detailDialog.getBoundingClientRect();
-      const inside = r.top <= ev.clientY && ev.clientY <= r.top + r.height && r.left <= ev.clientX && ev.clientX <= r.left + r.width;
-      if (!inside) detailDialog.close();
-    });
-  }
+  $('auth-dialog-close').addEventListener('click', () => authDialog.close());
 
   const openModal = (title, html) => {
-    dialogTitle.textContent = title;
-    dialogBody.innerHTML = html;
+    $('dialog-title').textContent = title;
+    $('dialog-body').innerHTML = html;
     detailDialog.showModal();
   };
 
-  // ---------------- 4. 顶部 Tab 切换 ----------------
+  const showBanner = (el, msg, kind = 'info') => {
+    el.hidden = false;
+    el.className = `feedback-banner is-${kind}`;
+    el.textContent = msg;
+  };
+
+  // ---------------- 4. 账号登录 / 注册 / 游客态管理 ----------------
+  const switchAuthMode = (mode) => {
+    const isLogin = mode === 'login';
+    $('auth-tab-login').setAttribute('aria-selected', isLogin ? 'true' : 'false');
+    $('auth-tab-register').setAttribute('aria-selected', isLogin ? 'false' : 'true');
+    $('login-form').hidden = !isLogin;
+    $('register-form').hidden = isLogin;
+    $('auth-feedback').hidden = true;
+  };
+
+  $('auth-tab-login').addEventListener('click', () => switchAuthMode('login'));
+  $('auth-tab-register').addEventListener('click', () => switchAuthMode('register'));
+
+  const openAuthModal = (mode = 'login', reason = '') => {
+    switchAuthMode(mode);
+    if (reason) {
+      $('auth-reason').hidden = false;
+      $('auth-reason').textContent = reason;
+    } else {
+      $('auth-reason').hidden = true;
+    }
+    authDialog.showModal();
+  };
+
+  $('btn-open-auth').addEventListener('click', () => openAuthModal('login'));
+  $('btn-notice-login').addEventListener('click', () => openAuthModal('register', '注册账号即送 3 单元免费体验额度，任务历史与余额独立隔离。'));
+  $('btn-billing-login').addEventListener('click', () => openAuthModal('login', '登录后即可充值或兑换卡密。'));
+
+  function renderAuthState() {
+    const logged = Boolean(currentUser);
+    $('auth-guest-zone').hidden = logged;
+    $('auth-user-zone').hidden = !logged;
+    $('guest-notice').hidden = logged;
+    $('user-credit-strip').hidden = !logged;
+    $('billing-guest-strip').hidden = logged;
+    $('billing-balance-info').hidden = !logged;
+
+    if (logged) {
+      $('nav-user-info').textContent = `${currentUser.username} · ${currentUser.credits} 单元`;
+      const txt = `已登录账号 ${currentUser.username} · 当前剩余额度：${currentUser.credits} 单元（累计执行 ${currentUser.total_runs} 次）`;
+      $('user-credit-text').textContent = txt;
+      $('billing-balance-val').textContent = txt;
+    } else {
+      $('orders-tbody').innerHTML = '<tr><td colspan="4" class="empty-cell">登录后查看你的充值订单</td></tr>';
+    }
+  }
+
+  async function refreshMe() {
+    try {
+      const r = await fetch('./api/auth/me');
+      const d = await r.json();
+      currentUser = d.logged_in ? d.user : null;
+    } catch {
+      currentUser = null;
+    }
+    renderAuthState();
+    if (currentUser) refreshBalance();
+    loadJobs();
+  }
+
+  $('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    if (!form.checkValidity()) {
+      const firstBad = form.querySelector(':invalid');
+      if (firstBad) { syncFieldState(firstBad, true); firstBad.focus(); }
+      return;
+    }
+    const fd = new FormData(form);
+    const btn = $('btn-do-login');
+    btn.disabled = true;
+    try {
+      const r = await fetch('./api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: fd.get('identifier'), password: fd.get('password') }),
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        showBanner($('auth-feedback'), d.error || '登录失败', 'err');
+        return;
+      }
+      currentUser = d.user;
+      form.reset();
+      authDialog.close();
+      renderAuthState();
+      refreshBalance();
+      loadJobs();
+    } catch (err) {
+      showBanner($('auth-feedback'), '网络异常：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('register-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    if (!form.checkValidity()) {
+      const firstBad = form.querySelector(':invalid');
+      if (firstBad) { syncFieldState(firstBad, true); firstBad.focus(); }
+      return;
+    }
+    const fd = new FormData(form);
+    const btn = $('btn-do-register');
+    btn.disabled = true;
+    try {
+      const r = await fetch('./api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: fd.get('username'),
+          email: fd.get('email'),
+          password: fd.get('password'),
+        }),
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        showBanner($('auth-feedback'), d.error || '注册失败', 'err');
+        return;
+      }
+      currentUser = d.user;
+      form.reset();
+      authDialog.close();
+      renderAuthState();
+      refreshBalance();
+      loadJobs();
+      showBanner($('form-feedback'), `欢迎 ${currentUser.username}！已自动赠送 ${currentUser.credits} 单元体验额度。`, 'ok');
+    } catch (err) {
+      showBanner($('auth-feedback'), '网络异常：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-logout').addEventListener('click', async () => {
+    await fetch('./api/auth/logout', { method: 'POST' });
+    currentUser = null;
+    if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
+    $('log-terminal').innerHTML = '<div class="log-empty">等待任务启动...</div>';
+    $('active-step-text').textContent = '暂无正在监控的任务，提交后将实时推流日志与每题命中率。';
+    $('active-ratio').textContent = '0 / 0';
+    $('active-progress').value = 0;
+    $('btn-cancel-job').hidden = true;
+    renderAuthState();
+    loadJobs();
+  });
+
+  // ---------------- 5. 顶部 Tab 切换 ----------------
   const tabs = [...document.querySelectorAll('.nav-tab')];
   const panels = { run: $('panel-run'), kb: $('panel-kb'), billing: $('panel-billing') };
 
   const switchTab = (name) => {
     tabs.forEach((btn) => btn.setAttribute('aria-selected', btn.dataset.tab === name ? 'true' : 'false'));
     Object.entries(panels).forEach(([k, sec]) => { sec.hidden = k !== name; });
-    if (name === 'billing') {
-      const acct = $('account').value.trim();
-      if (acct && !$('billing-account').value.trim()) {
-        $('billing-account').value = acct;
-        refreshBalance(acct);
-      }
-    }
+    if (name === 'billing' && currentUser) refreshBalance();
   };
   tabs.forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
   $('btn-open-recharge-inline').addEventListener('click', () => switchTab('billing'));
 
-  // ---------------- 5. 密码显示切换 ----------------
+  // ---------------- 6. 密码显示切换 ----------------
   const pwInput = $('password');
   const pwToggle = $('toggle-password');
   pwToggle.addEventListener('click', () => {
@@ -177,7 +327,6 @@
     pwToggle.textContent = showing ? '显示' : '隐藏';
   });
 
-  // ---------------- 6. 状态映射与通用反馈 ----------------
   const STATUS_MAP = {
     queued: '排队中',
     running: '执行中',
@@ -190,20 +339,30 @@
   };
   const MODE_MAP = { preview: '审核单预演', fill: '自动回填', auto_submit: '自动提交' };
 
-  const showBanner = (el, msg, kind = 'info') => {
-    el.hidden = false;
-    el.className = `feedback-banner is-${kind}`;
-    el.textContent = msg;
-  };
+  // ---------------- 7. 健康状态、排队人数、58 本书与套餐 ----------------
+  function renderQueueBar(q) {
+    if (!q) return;
+    const running = q.running || 0;
+    const queued = q.queued || 0;
+    const people = q.people || 0;
+    const bar = $('queue-status-bar');
+    if (running === 0 && queued === 0) {
+      bar.innerHTML = '<span>当前服务器空闲：<strong>0 人排队</strong>，提交后立即执行</span><span>单并发防风控保护</span>';
+    } else {
+      bar.innerHTML = `<span>当前队列：<strong>${running} 个执行中 · ${queued} 个排队等待（共 ${people} 人）</strong></span><span>按提交顺序依次执行</span>`;
+    }
+  }
 
-  // ---------------- 7. 初始化：健康状态（隐藏内存）、58 本书目录、2 档套餐 ----------------
   async function loadHealth() {
     try {
       const r = await fetch('./api/health');
       const d = await r.json();
       if (d.ok) {
-        const qPart = d.running_jobs ? ' · 任务执行中' : (d.queue_depth ? ` · 排队 ${d.queue_depth}` : '');
-        $('health-summary').textContent = `${d.kb_books} 本书 · ${d.kb_chunks.toLocaleString()} 块${qPart}`;
+        const qText = (d.running_jobs || d.queue_depth)
+          ? ` · 排队 ${d.queue_people} 人`
+          : ' · 队列空闲';
+        $('health-summary').textContent = `${d.kb_books} 本书 · ${d.kb_chunks.toLocaleString()} 块${qText}`;
+        renderQueueBar({ running: d.running_jobs, queued: d.queue_depth, people: d.queue_people });
       }
     } catch {
       $('health-summary').textContent = '题库离线';
@@ -236,10 +395,10 @@
             <div class="plan-qty-row">
               <label for="qty-${esc(p.id)}">购买数量</label>
               <select id="qty-${esc(p.id)}" data-plan="${esc(p.id)}" data-fen="${p.amount_fen}">
-                <option value="1">1 单元（¥0.20）</option>
-                <option value="2">2 单元（¥0.40）</option>
-                <option value="3">3 单元（¥0.60）</option>
-                <option value="5">5 单元（¥1.00）</option>
+                <option value="1">1 单元（¥0.25）</option>
+                <option value="2">2 单元（¥0.50）</option>
+                <option value="4">4 单元（¥1.00）</option>
+                <option value="8">8 单元（¥2.00）</option>
               </select>
             </div>
           ` : ''}
@@ -259,6 +418,10 @@
 
       document.querySelectorAll('.btn-order-plan').forEach((btn) => {
         btn.addEventListener('click', () => {
+          if (!currentUser) {
+            openAuthModal('login', '充值前请先登录或注册你的 Unipus Studio 账号。');
+            return;
+          }
           const pid = btn.dataset.plan;
           const qtySel = $(`qty-${pid}`);
           createOrder(pid, qtySel ? Number(qtySel.value) : 1);
@@ -277,19 +440,16 @@
     } catch {}
   }
 
-  // ---------------- 8. 额度查询、卡密兑换、订单创建 ----------------
-  async function refreshBalance(account) {
-    const acct = (account || $('account').value || $('billing-account').value || '').trim();
-    if (!acct) return;
+  // ---------------- 8. 余额、卡密兑换与下单 ----------------
+  async function refreshBalance() {
+    if (!currentUser) return;
     try {
-      const r = await fetch(`./api/billing/balance?account=${encodeURIComponent(acct)}`);
+      const r = await fetch('./api/billing/balance');
+      if (r.status === 401) { currentUser = null; renderAuthState(); return; }
       const d = await r.json();
       if (!d.ok) return;
-      const txt = `账号 ${d.user.display_account} 当前剩余额度：${d.user.credits} 单元（累计执行 ${d.user.total_runs} 次）`;
-      $('balance-strip').hidden = false;
-      $('balance-text').textContent = txt;
-      $('billing-balance-info').hidden = false;
-      $('billing-balance-val').textContent = txt;
+      currentUser = d.user;
+      renderAuthState();
       renderOrders(d.orders || []);
     } catch {}
   }
@@ -310,45 +470,31 @@
     `).join('');
   }
 
-  $('btn-check-balance').addEventListener('click', () => {
-    const acct = $('account').value.trim();
-    if (!acct) {
-      $('account').focus();
-      showBanner($('form-feedback'), '请先填写 U校园账号再查询额度。', 'err');
-      return;
-    }
-    refreshBalance(acct);
-  });
-
-  $('btn-billing-query').addEventListener('click', () => refreshBalance($('billing-account').value.trim()));
-
   async function createOrder(planId, quantity = 1) {
-    const acct = ($('billing-account').value || $('account').value || '').trim();
-    if (!acct) {
-      $('billing-account').focus();
-      showBanner($('redeem-feedback'), '请先在上方填写要充值的 U校园账号。', 'err');
-      return;
-    }
     try {
       const r = await fetch('./api/billing/order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account: acct, plan_id: planId, quantity, channel: 'alipay' }),
+        body: JSON.stringify({ plan_id: planId, quantity, channel: 'alipay' }),
       });
       const d = await r.json();
+      if (r.status === 401 || d.need_auth) {
+        openAuthModal('login', d.error || '请先登录账号再充值。');
+        return;
+      }
       if (!d.ok) {
         showBanner($('redeem-feedback'), d.error || '创建订单失败', 'err');
         return;
       }
-      refreshBalance(acct);
-      openModal('充值订单已创建（网关预留）', `
+      refreshBalance();
+      openModal('充值订单已创建（支付通道预留）', `
         <p><strong>订单号：</strong>${esc(d.order_no)}</p>
         <p><strong>套餐：</strong>${esc(d.plan.name)}（+${esc(d.plan.credits)} 单元 · ${esc(d.plan.price_label)}）</p>
         <p style="color: var(--text-muted); margin-top: 10px;">${esc(d.message)}</p>
         <div class="review-card" style="margin-top: 14px;">
           <div class="review-head"><span>卡密体验提示</span><span>即时可用</span></div>
           <p style="margin: 0; font-size: var(--text-sm); color: var(--text-muted);">
-            你可以在下方卡密框输入测试卡密 <code>VIVO-DEMO-2026</code> 验证即时加额闭环；正式接入支付宝/微信/易支付后此处将直接展示收款码。
+            你可以在下方卡密框输入体验卡密 <code>VIVO-DEMO-2026</code> 验证加额闭环；配置支付宝当面付或易支付密钥后此处将展示实时收款码。
           </p>
         </div>
       `);
@@ -359,38 +505,41 @@
 
   $('redeem-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const acct = ($('billing-account').value || $('account').value || '').trim();
+    if (!currentUser) {
+      openAuthModal('login', '兑换卡密前请先登录或注册账号。');
+      return;
+    }
     const code = $('redeem-code').value.trim();
-    if (!acct) {
-      $('billing-account').focus();
-      showBanner($('redeem-feedback'), '请先填写要充值的 U校园账号。', 'err');
-      return;
-    }
-    if (!code) {
-      $('redeem-code').focus();
-      return;
-    }
+    if (!code) { $('redeem-code').focus(); return; }
     try {
       const r = await fetch('./api/billing/redeem', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account: acct, code }),
+        body: JSON.stringify({ code }),
       });
       const d = await r.json();
+      if (r.status === 401 || d.need_auth) {
+        openAuthModal('login', d.error || '请先登录账号。');
+        return;
+      }
       if (!d.ok) {
         showBanner($('redeem-feedback'), d.error || '兑换失败', 'err');
         return;
       }
       $('redeem-code').value = '';
       showBanner($('redeem-feedback'), `兑换成功！已到账 +${d.added_credits} 单元，当前总余额 ${d.credits} 单元。`, 'ok');
-      refreshBalance(acct);
+      refreshBalance();
     } catch (err) {
       showBanner($('redeem-feedback'), '请求失败：' + err.message, 'err');
     }
   });
 
-  // ---------------- 9. 探测账号课程 ----------------
+  // ---------------- 9. 探测课程（需登录） ----------------
   $('btn-probe-courses').addEventListener('click', async () => {
+    if (!currentUser) {
+      openAuthModal('login', '拉取 U校园课程需要先登录或注册账号。');
+      return;
+    }
     const account = $('account').value.trim();
     const password = $('password').value;
     if (!account || !password) {
@@ -408,6 +557,10 @@
         body: JSON.stringify({ account, password }),
       });
       const d = await r.json();
+      if (r.status === 401 && d.need_auth) {
+        openAuthModal('login', d.error);
+        return;
+      }
       if (!d.ok) {
         showBanner($('form-feedback'), d.error || '拉取课程失败', 'err');
         return;
@@ -470,10 +623,7 @@
   }
 
   function watchJob(jobId) {
-    if (activeEventSource) {
-      activeEventSource.close();
-      activeEventSource = null;
-    }
+    if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
     $('log-terminal').innerHTML = '';
     const es = new EventSource(`./api/jobs/${encodeURIComponent(jobId)}/stream`);
     activeEventSource = es;
@@ -492,10 +642,7 @@
         }
       } catch {}
     };
-    es.onerror = () => {
-      es.close();
-      activeEventSource = null;
-    };
+    es.onerror = () => { es.close(); activeEventSource = null; };
   }
 
   $('btn-cancel-job').addEventListener('click', async () => {
@@ -503,10 +650,15 @@
     await fetch(`./api/jobs/${encodeURIComponent(activeJobId)}/cancel`, { method: 'POST' });
     loadJobs();
     loadHealth();
+    refreshBalance();
   });
 
   $('job-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!currentUser) {
+      openAuthModal('login', '提交自动作答任务前请先登录或注册账号（注册即送 3 单元体验额度）。');
+      return;
+    }
     const form = e.currentTarget;
     if (!form.checkValidity()) {
       const firstBad = form.querySelector(':invalid');
@@ -545,13 +697,16 @@
         body: JSON.stringify(payload),
       });
       const d = await r.json();
+      if (r.status === 401 || d.need_auth) {
+        openAuthModal('login', d.error || '请先登录账号。');
+        return;
+      }
       if (!d.ok) {
         showBanner($('form-feedback'), d.error || '提交任务失败', 'err');
-        if (d.need_recharge) $('billing-account').value = payload.account;
         return;
       }
       showBanner($('form-feedback'), `任务已入队（${d.job.id}），剩余额度 ${d.remaining_credits} 单元，正在实时监听进度...`, 'ok');
-      refreshBalance(payload.account);
+      refreshBalance();
       loadJobs();
       loadHealth();
       watchJob(d.job.id);
@@ -563,15 +718,20 @@
     }
   });
 
-  // ---------------- 11. 任务列表与审核单弹窗 ----------------
+  // ---------------- 11. 仅显示当前账号的历史任务 ----------------
   async function loadJobs() {
     try {
       const r = await fetch('./api/jobs');
       const d = await r.json();
       if (!d.ok) return;
+      renderQueueBar(d.queue);
       const tb = $('jobs-tbody');
+      if (!d.logged_in) {
+        tb.innerHTML = '<tr><td colspan="5" class="empty-cell">游客无法查看他人记录，登录后将仅展示你自己的历史任务</td></tr>';
+        return;
+      }
       if (!d.jobs.length) {
-        tb.innerHTML = '<tr><td colspan="5" class="empty-cell">暂无任务记录</td></tr>';
+        tb.innerHTML = '<tr><td colspan="5" class="empty-cell">当前账号暂无任务记录</td></tr>';
         return;
       }
       tb.innerHTML = d.jobs.map((j) => {
@@ -630,7 +790,7 @@
 
   $('btn-refresh-jobs').addEventListener('click', () => { loadJobs(); loadHealth(); });
 
-  // ---------------- 12. 知识库毫秒秒查 ----------------
+  // ---------------- 12. 知识库毫秒秒查（游客免费） ----------------
   $('kb-search-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const q = $('kb-q').value.trim();
@@ -643,10 +803,7 @@
     try {
       const r = await fetch(`./api/kb/search?${params.toString()}`);
       const d = await r.json();
-      if (!d.ok) {
-        $('kb-meta').textContent = d.error || '检索失败';
-        return;
-      }
+      if (!d.ok) { $('kb-meta').textContent = d.error || '检索失败'; return; }
       $('kb-meta').textContent = `命中 ${d.total} 条结果 · 本地检索耗时 ${d.elapsed_ms} ms`;
       if (!d.hits.length) {
         $('kb-results').innerHTML = '<div class="kb-hit">未匹配到相关内容，请尝试缩短关键词或放宽教材/单元过滤。</div>';
@@ -670,6 +827,6 @@
   loadHealth();
   loadBooksDatalist();
   loadBillingPlans();
-  loadJobs();
+  refreshMe();
   setInterval(loadHealth, 15000);
 })();

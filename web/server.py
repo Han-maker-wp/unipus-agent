@@ -4,16 +4,18 @@
 
 轻量零额外 Python 依赖（纯 Python 3.11 标准库 + SQLite），专为低内存 ARM64 Linux
 （如 vivo X20A 4GB RAM 口袋服务器）与常规云主机设计：
-  - 静态前端托管（Google Material 3 风格控制台）
-  - 本地 58 本教材 RAG 毫秒级秒查与教材目录接口
+  - 账号系统（支持邮箱 / 用户名注册与登录，PBKDF2-HMAC-SHA256 哈希，HttpOnly Session Cookie）
+  - 游客可浏览控制台、免费秒查 58 本本地教材 RAG 与查看队列排队人数；使用自动作答与充值需登录账号
+  - 历史任务、审核单与订单严格按当前登录站点账户隔离（防越权访问）
   - 串行任务队列（MAX_CONCURRENCY=1，防止多开 Chromium OOM）
-  - 凭据仅存于内存并在登录完成后立刻擦除，绝不落盘明文密码
+  - U校园凭据仅存于内存并在登录完成后立刻擦除，绝不落盘明文密码
   - 实时 SSE 日志与审核单流（/api/jobs/<id>/stream）
-  - 额度体系、卡密兑换与充值渠道抽象（预留支付宝/微信/易支付签名回调）
+  - 简洁计费（¥0.25/单元、¥0.99/整本8单元）、卡密兑换与支付网关 Webhook 预留
 """
 import argparse
 import hashlib
 import hmac
+import http.cookies
 import json
 import mimetypes
 import os
@@ -29,8 +31,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from datetime import datetime
-from http import HTTPStatus
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -52,15 +53,17 @@ ADMIN_SECRET = os.environ.get("UNIPUS_ADMIN_SECRET", "vivo2026-admin")
 PAY_SECRET = os.environ.get("UNIPUS_PAY_SECRET", "change-me-pay-secret")
 HEADLESS_MODE = os.environ.get("UNIPUS_HEADLESS", "1")
 CHROME_PATH = os.environ.get("UNIPUS_CHROME_PATH", "")
+SESSION_COOKIE_NAME = "unipus_sid"
+SESSION_TTL_DAYS = 30
 
 PLANS = [
     {
         "id": "unit_1",
         "name": "按单元计费",
         "credits": 1,
-        "amount_fen": 20,
-        "price_label": "¥0.20",
-        "unit_price": "¥0.20 / 单元",
+        "amount_fen": 25,
+        "price_label": "¥0.25",
+        "unit_price": "¥0.25 / 单元",
         "desc": "用几个单元买几个，随用随充不浪费",
         "allow_qty": True,
     },
@@ -78,13 +81,13 @@ PLANS = [
 ]
 
 PAYMENT_CHANNELS = [
-    {"id": "card_key", "name": "卡密兑换", "ready": True, "note": "已启用，输入卡密即时到账"},
-    {"id": "alipay", "name": "支付宝当面付", "ready": False, "note": "已预留标准订单与异步回调接口，填入商户私钥即启用"},
-    {"id": "wechat", "name": "微信 Native 支付", "ready": False, "note": "已预留标准订单与异步回调接口，填入商户号即启用"},
-    {"id": "epay", "name": "聚合易支付", "ready": False, "note": "已预留 PID/KEY 签名对接位"},
+    {"id": "card_key", "name": "卡密兑换", "ready": True, "note": "已启用，输入卡密即时到账（最适合个人零资质起步）"},
+    {"id": "alipay", "name": "支付宝当面付", "ready": False, "note": "个人可申请免营业执照，填入 APPID 与密钥即可自动回调到账"},
+    {"id": "wechat", "name": "微信 Native 支付", "ready": False, "note": "已预留标准订单与异步回调接口，接入商户号后启用"},
+    {"id": "epay", "name": "聚合易支付", "ready": False, "note": "填入易支付网关 URL / PID / KEY 即可同时支持微信与支付宝"},
 ]
 
-# 仅内存保存待执行任务的凭据，登录完成或任务结束立刻擦除，绝不写盘
+# 仅内存保存待执行任务的 U校园凭据，登录完成或任务结束立刻擦除，绝不写盘
 _CREDS_LOCK = threading.Lock()
 _JOB_CREDS: dict[str, tuple[str, str]] = {}
 _CANCEL_FLAGS: set[str] = set()
@@ -94,9 +97,29 @@ _WORKER_WAKE = threading.Event()
 _PROBE_LOCK = threading.Lock()
 _ACTIVE_JOB_ID: str | None = None
 
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_\u4e00-\u9fff-]{3,24}$")
+
 
 def now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def hash_password(password: str, salt: str | None = None) -> str:
+    s = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), s.encode("utf-8"), 120_000).hex()
+    return f"pbkdf2_sha256${s}${dk}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, salt, dk = stored.split("$", 2)
+        if algo != "pbkdf2_sha256":
+            return False
+        cand = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000).hex()
+        return hmac.compare_digest(cand, dk)
+    except Exception:
+        return False
 
 
 def hash_account(account: str) -> str:
@@ -122,14 +145,24 @@ def open_app_db() -> sqlite3.Connection:
 def init_app_db():
     conn = open_app_db()
     conn.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            account_hash TEXT PRIMARY KEY,
-            display_account TEXT NOT NULL,
+        CREATE TABLE IF NOT EXISTS site_users (
+            id TEXT PRIMARY KEY,
+            username TEXT NOT NULL UNIQUE,
+            email TEXT UNIQUE,
+            password_hash TEXT NOT NULL,
             credits INTEGER NOT NULL DEFAULT 3,
             total_runs INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS sessions (
+            token TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sessions_uid ON sessions(user_id);
+
         CREATE TABLE IF NOT EXISTS redeem_codes (
             code TEXT PRIMARY KEY,
             credits INTEGER NOT NULL,
@@ -141,8 +174,9 @@ def init_app_db():
         );
         CREATE TABLE IF NOT EXISTS orders (
             order_no TEXT PRIMARY KEY,
-            account_hash TEXT NOT NULL,
-            display_account TEXT NOT NULL,
+            site_user_id TEXT NOT NULL DEFAULT '',
+            account_hash TEXT NOT NULL DEFAULT '',
+            display_account TEXT NOT NULL DEFAULT '',
             plan_id TEXT NOT NULL,
             plan_name TEXT NOT NULL,
             amount_fen INTEGER NOT NULL,
@@ -155,8 +189,9 @@ def init_app_db():
         );
         CREATE TABLE IF NOT EXISTS jobs (
             id TEXT PRIMARY KEY,
-            account_hash TEXT NOT NULL,
-            display_account TEXT NOT NULL,
+            site_user_id TEXT NOT NULL DEFAULT '',
+            account_hash TEXT NOT NULL DEFAULT '',
+            display_account TEXT NOT NULL DEFAULT '',
             course_name TEXT NOT NULL DEFAULT '',
             book_query TEXT NOT NULL DEFAULT '',
             unit_spec TEXT NOT NULL DEFAULT '1',
@@ -185,55 +220,56 @@ def init_app_db():
             message TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_job_logs_jid ON job_logs(job_id, id);
-        CREATE INDEX IF NOT EXISTS idx_jobs_acct ON jobs(account_hash, created_at DESC);
     """)
+
     # 兼容旧库平滑迁移新列
-    existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
-    if "unit_stay_min" not in existing_cols:
+    job_cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+    if "site_user_id" not in job_cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN site_user_id TEXT NOT NULL DEFAULT ''")
+    if "unit_stay_min" not in job_cols:
         conn.execute("ALTER TABLE jobs ADD COLUMN unit_stay_min REAL NOT NULL DEFAULT 10.0")
-    if "required_only" not in existing_cols:
+    if "required_only" not in job_cols:
         conn.execute("ALTER TABLE jobs ADD COLUMN required_only INTEGER NOT NULL DEFAULT 1")
-    # 重启恢复：把上次异常中断的 running 任务标记为 failed 并退回额度
-    stale = conn.execute("SELECT id, account_hash, credit_cost FROM jobs WHERE status='running'").fetchall()
+
+    order_cols = {r[1] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
+    if "site_user_id" not in order_cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN site_user_id TEXT NOT NULL DEFAULT ''")
+
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_suid ON jobs(site_user_id, created_at DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_suid ON orders(site_user_id, created_at DESC)")
+
+    # 重启恢复：把异常中断的 running 任务标记为 failed 并退回额度
+    stale = conn.execute("SELECT id, site_user_id, credit_cost FROM jobs WHERE status='running'").fetchall()
     for row in stale:
         conn.execute(
             "UPDATE jobs SET status='failed', error='服务重启导致任务中断，额度已自动退回', finished_at=? WHERE id=?",
             (now_iso(), row["id"]),
         )
-        conn.execute(
-            "UPDATE users SET credits = credits + ?, updated_at=? WHERE account_hash=?",
-            (row["credit_cost"], now_iso(), row["account_hash"]),
-        )
+        if row["site_user_id"] and row["credit_cost"] > 0:
+            conn.execute(
+                "UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?",
+                (row["credit_cost"], now_iso(), row["site_user_id"]),
+            )
+
     # 首次初始化写入 1 个演示体验卡密，方便站长立即验测兑换流程
     cnt = conn.execute("SELECT COUNT(*) FROM redeem_codes").fetchone()[0]
     if cnt == 0:
         conn.execute(
             "INSERT INTO redeem_codes (code, credits, plan_name, status, created_at) VALUES (?, ?, ?, 'unused', ?)",
-            ("VIVO-DEMO-2026", 5, "站长测试体验卡（5 单元）", now_iso()),
+            ("VIVO-DEMO-2026", 8, "站长测试整本体验卡（8 单元）", now_iso()),
         )
     conn.commit()
     conn.close()
 
 
-def ensure_user(conn: sqlite3.Connection, account: str) -> dict:
-    ah = hash_account(account)
-    disp = mask_account(account)
-    row = conn.execute("SELECT * FROM users WHERE account_hash=?", (ah,)).fetchone()
-    if row:
-        return dict(row)
-    ts = now_iso()
-    conn.execute(
-        "INSERT INTO users (account_hash, display_account, credits, total_runs, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)",
-        (ah, disp, FREE_TRIAL_CREDITS, ts, ts),
-    )
-    conn.commit()
+def serialize_site_user(row) -> dict:
     return {
-        "account_hash": ah,
-        "display_account": disp,
-        "credits": FREE_TRIAL_CREDITS,
-        "total_runs": 0,
-        "created_at": ts,
-        "updated_at": ts,
+        "id": row["id"],
+        "username": row["username"],
+        "email": row["email"] or "",
+        "credits": row["credits"],
+        "total_runs": row["total_runs"],
+        "created_at": row["created_at"],
     }
 
 
@@ -246,8 +282,7 @@ def append_log(job_id: str, message: str, level: str = "info"):
     )
     conn.commit()
     conn.close()
-    payload = {"type": "log", "ts": ts, "level": level, "message": message}
-    _broadcast_sse(job_id, payload)
+    _broadcast_sse(job_id, {"type": "log", "ts": ts, "level": level, "message": message})
 
 
 def update_job_fields(job_id: str, **fields):
@@ -319,7 +354,6 @@ def start_ephemeral_driver(tag: str):
     env["UNIPUS_HEADLESS"] = HEADLESS_MODE
     if CHROME_PATH:
         env["UNIPUS_CHROME_PATH"] = CHROME_PATH
-    # 避免走宿主机 HTTP 代理连 U校园国内站点（除非用户显式强制）
     for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
         env.pop(k, None)
 
@@ -365,7 +399,6 @@ def stop_ephemeral_driver(proc, drive, prof):
 
 
 def _flatten_courses_data(raw_courses) -> list[dict]:
-    """兼容 list_courses.js 返回的 {courses: [{course, books: [...], progress: [...]}]} 结构，展开为可点击教材条目。"""
     items = raw_courses.get("courses") or raw_courses.get("list") or [] if isinstance(raw_courses, dict) else (raw_courses or [])
     out = []
     seen = set()
@@ -402,7 +435,6 @@ def _flatten_courses_data(raw_courses) -> list[dict]:
 
 
 def match_kb_book_for_course(course_title: str, url: str = "") -> str:
-    """根据课程标题或 URL 自动匹配最贴近的本地 RAG 教材名。"""
     if url:
         code, _ = auto_solve.infer_book_and_unit_from_url(url)
         if code:
@@ -451,7 +483,7 @@ def run_job_execution(job_id: str):
 
     username, password = creds
     units = parse_units(job["unit_spec"])
-    mode = job["mode"]  # preview | auto_submit | fill
+    mode = job["mode"]
     do_fill = mode in ("fill", "auto_submit")
     auto_submit = mode == "auto_submit"
     stay_min = max(0.0, min(10.0, float(job["stay_min"] or 0.0)))
@@ -483,7 +515,6 @@ def run_job_execution(job_id: str):
         st = drive.call("status", timeout=60)
         if not st.get("loggedIn"):
             lr = drive.call("login", body={"username": username, "password": password}, timeout=60)
-            # 无论成败，立即擦除局部变量里的明文密码
             password = ""
             if lr.get("needHuman"):
                 refund_needed = True
@@ -545,9 +576,7 @@ def run_job_execution(job_id: str):
 
         rag_conn = kb_rag.open_db()
         try:
-            # 按单元扫描所有可执行任务
             all_queue = []
-            unit_task_counts = {}
             for u in units:
                 if job_id in _CANCEL_FLAGS:
                     break
@@ -585,7 +614,6 @@ def run_job_execution(job_id: str):
                             "state": t.get("state", ""),
                         })
                         u_cnt += 1
-                unit_task_counts[u] = u_cnt
                 append_log(
                     job_id,
                     f"Unit {u} 共 {raw_cnt} 项：已跳过非必修 {opt_skipped} 项，可执行{'必修' if required_only else ''}任务 {u_cnt} 项",
@@ -711,7 +739,6 @@ def run_job_execution(job_id: str):
                 done_cnt += 1
                 update_job_fields(job_id, progress_done=done_cnt, summary_json=json.dumps(summary, ensure_ascii=False))
 
-                # 单元学习时长补足：在当前单元最后一个任务完成后，若未达到 unit_stay_min 则心跳停留补足
                 is_last_of_unit = (idx == total_tasks) or (all_queue[idx]["unit"] != u_cur)
                 if is_last_of_unit and unit_stay_min > 0 and mode != "preview" and job_id not in _CANCEL_FLAGS:
                     elapsed_min = (time.time() - unit_start_ts[u_cur]) / 60.0
@@ -719,7 +746,6 @@ def run_job_execution(job_id: str):
                     if remain_min > 0.15:
                         append_log(job_id, f"Unit {u_cur} 答题完毕，心跳挂机补足单元学习时长约 {remain_min:.1f} 分钟...")
                         update_job_fields(job_id, current_step=f"U{u_cur} 挂机补足单元学习时长（约 {remain_min:.1f} 分钟）")
-                        # 分片停留，每 30s 检查一次取消标记
                         remain_sec = int(remain_min * 60)
                         while remain_sec > 0 and job_id not in _CANCEL_FLAGS:
                             chunk_s = min(30, remain_sec)
@@ -728,7 +754,7 @@ def run_job_execution(job_id: str):
 
             append_log(
                 job_id,
-                f"任务全部完成！处理 {done_cnt}/{total_tasks} 个任务（高置信 {summary['totals']['high']} · 已回填 {summary['totals']['filled']} · 已提交 {summary['totals']['submitted']}）。",
+                f"任务全部完成！处理 {done_cnt}/{total_tasks} 个任务（高置信 {summary['totals']['high']} · 已提交 {summary['totals']['submitted']}）。",
             )
             update_job_fields(
                 job_id,
@@ -750,11 +776,11 @@ def run_job_execution(job_id: str):
             finished_at=now_iso(),
             summary_json=json.dumps(summary, ensure_ascii=False),
         )
-        if refund_needed:
+        if refund_needed and job.get("site_user_id") and job.get("credit_cost", 0) > 0:
             c2 = open_app_db()
             c2.execute(
-                "UPDATE users SET credits = credits + ?, updated_at=? WHERE account_hash=?",
-                (job["credit_cost"], now_iso(), job["account_hash"]),
+                "UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?",
+                (job["credit_cost"], now_iso(), job["site_user_id"]),
             )
             c2.commit()
             c2.close()
@@ -790,17 +816,8 @@ def get_system_health() -> dict:
     app_conn = open_app_db()
     queued = app_conn.execute("SELECT COUNT(*) FROM jobs WHERE status='queued'").fetchone()[0]
     running = app_conn.execute("SELECT COUNT(*) FROM jobs WHERE status='running'").fetchone()[0]
-    total_jobs = app_conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+    queued_users = app_conn.execute("SELECT COUNT(DISTINCT site_user_id) FROM jobs WHERE status IN ('queued','running')").fetchone()[0]
     app_conn.close()
-
-    mem_avail_mb = None
-    try:
-        for ln in Path("/proc/meminfo").read_text().splitlines():
-            if ln.startswith("MemAvailable:"):
-                mem_avail_mb = int(ln.split()[1]) // 1024
-                break
-    except Exception:
-        pass
 
     return {
         "ok": True,
@@ -809,9 +826,7 @@ def get_system_health() -> dict:
         "kb_chunks": chunks_cnt,
         "queue_depth": queued,
         "running_jobs": running,
-        "active_job_id": _ACTIVE_JOB_ID,
-        "total_jobs": total_jobs,
-        "mem_avail_mb": mem_avail_mb,
+        "queue_people": queued_users,
         "free_trial_credits": FREE_TRIAL_CREDITS,
         "time": now_iso(),
     }
@@ -821,15 +836,17 @@ class UnipusHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
-        # 简洁单行日志
         sys.stderr.write(f"[web] {self.address_string()} {fmt % args}\n")
 
-    def _send_json(self, obj, status=200):
+    def _send_json(self, obj, status=200, extra_headers=None):
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers:
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -842,6 +859,50 @@ class UnipusHandler(BaseHTTPRequestHandler):
             return json.loads(raw.decode("utf-8"))
         except Exception:
             return {}
+
+    def _get_session_token(self) -> str:
+        raw = self.headers.get("Cookie") or ""
+        if not raw:
+            return ""
+        c = http.cookies.SimpleCookie()
+        try:
+            c.load(raw)
+        except Exception:
+            return ""
+        m = c.get(SESSION_COOKIE_NAME)
+        return m.value if m else ""
+
+    def _get_current_user(self) -> dict | None:
+        tok = self._get_session_token()
+        if not tok:
+            return None
+        conn = open_app_db()
+        row = conn.execute(
+            "SELECT u.*, s.expires_at FROM sessions s JOIN site_users u ON u.id = s.user_id WHERE s.token=?",
+            (tok,),
+        ).fetchone()
+        if not row:
+            conn.close()
+            return None
+        if row["expires_at"] < now_iso():
+            conn.execute("DELETE FROM sessions WHERE token=?", (tok,))
+            conn.commit()
+            conn.close()
+            return None
+        conn.close()
+        return serialize_site_user(row)
+
+    def _create_session_cookie(self, user_id: str) -> str:
+        tok = secrets.token_urlsafe(32)
+        exp = (datetime.now() + timedelta(days=SESSION_TTL_DAYS)).isoformat(timespec="seconds")
+        conn = open_app_db()
+        conn.execute(
+            "INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+            (tok, user_id, exp, now_iso()),
+        )
+        conn.commit()
+        conn.close()
+        return f"{SESSION_COOKIE_NAME}={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_DAYS * 86400}"
 
     def _serve_static(self, rel_path: str):
         if rel_path in ("", "/"):
@@ -877,6 +938,10 @@ class UnipusHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self._send_json(get_system_health())
 
+        if path == "/api/auth/me":
+            user = self._get_current_user()
+            return self._send_json({"ok": True, "logged_in": bool(user), "user": user})
+
         if path == "/api/kb/books":
             conn = kb_rag.open_db()
             rows = conn.execute(
@@ -909,38 +974,63 @@ class UnipusHandler(BaseHTTPRequestHandler):
             return self._send_json({"ok": True, "plans": PLANS, "channels": PAYMENT_CHANNELS})
 
         if path == "/api/billing/balance":
-            acct = q1("account").strip()
-            if not acct:
-                return self._send_json({"ok": False, "error": "缺少账号"}, 400)
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录账号查看余额与订单"}, 401)
             conn = open_app_db()
-            user = ensure_user(conn, acct)
             orders = [
                 dict(r)
                 for r in conn.execute(
                     "SELECT order_no, plan_name, amount_fen, credits, channel, status, created_at, paid_at "
-                    "FROM orders WHERE account_hash=? ORDER BY created_at DESC LIMIT 10",
-                    (user["account_hash"],),
+                    "FROM orders WHERE site_user_id=? ORDER BY created_at DESC LIMIT 20",
+                    (user["id"],),
                 ).fetchall()
             ]
             conn.close()
             return self._send_json({"ok": True, "user": user, "orders": orders})
 
         if path == "/api/jobs":
-            acct = q1("account").strip()
+            user = self._get_current_user()
             conn = open_app_db()
-            if acct:
-                ah = hash_account(acct)
-                rows = conn.execute(
-                    "SELECT * FROM jobs WHERE account_hash=? ORDER BY created_at DESC LIMIT 30", (ah,)
-                ).fetchall()
-            else:
-                rows = conn.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT 20").fetchall()
+            queued = conn.execute("SELECT COUNT(*) FROM jobs WHERE status='queued'").fetchone()[0]
+            running = conn.execute("SELECT COUNT(*) FROM jobs WHERE status='running'").fetchone()[0]
+            queue_people = conn.execute("SELECT COUNT(DISTINCT site_user_id) FROM jobs WHERE status IN ('queued','running')").fetchone()[0]
+            if not user:
+                conn.close()
+                return self._send_json({
+                    "ok": True,
+                    "logged_in": False,
+                    "queue": {"running": running, "queued": queued, "people": queue_people},
+                    "jobs": [],
+                })
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE site_user_id=? ORDER BY created_at DESC LIMIT 30",
+                (user["id"],),
+            ).fetchall()
             conn.close()
-            return self._send_json({"ok": True, "jobs": [_serialize_job(r) for r in rows]})
+            return self._send_json({
+                "ok": True,
+                "logged_in": True,
+                "queue": {"running": running, "queued": queued, "people": queue_people},
+                "jobs": [_serialize_job(r) for r in rows],
+            })
 
         m_stream = re.match(r"^/api/jobs/([a-zA-Z0-9_-]+)/stream$", path)
         if m_stream:
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录"}, 401)
             job_id = m_stream.group(1)
+            conn = open_app_db()
+            jrow = conn.execute("SELECT * FROM jobs WHERE id=? AND site_user_id=?", (job_id, user["id"])).fetchone()
+            if not jrow:
+                conn.close()
+                return self._send_json({"ok": False, "error": "任务不存在或无权访问"}, 404)
+            logs = conn.execute(
+                "SELECT ts, level, message FROM job_logs WHERE job_id=? ORDER BY id ASC LIMIT 200", (job_id,)
+            ).fetchall()
+            conn.close()
+
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
@@ -952,20 +1042,12 @@ class UnipusHandler(BaseHTTPRequestHandler):
             with _SSE_LOCK:
                 _SSE_SUBS.setdefault(job_id, []).append(sub_q)
             try:
-                # 先推送已有快照与历史日志
-                conn = open_app_db()
-                jrow = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
-                logs = conn.execute(
-                    "SELECT ts, level, message FROM job_logs WHERE job_id=? ORDER BY id ASC LIMIT 200", (job_id,)
-                ).fetchall()
-                conn.close()
-                if jrow:
-                    self.wfile.write(f"data: {json.dumps({'type': 'status', 'job': _serialize_job(jrow)}, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.write(f"data: {json.dumps({'type': 'status', 'job': _serialize_job(jrow)}, ensure_ascii=False)}\n\n".encode("utf-8"))
                 for lg in logs:
                     self.wfile.write(f"data: {json.dumps({'type': 'log', 'ts': lg['ts'], 'level': lg['level'], 'message': lg['message']}, ensure_ascii=False)}\n\n".encode("utf-8"))
                 self.wfile.flush()
 
-                if jrow and jrow["status"] in ("completed", "failed", "risk_stop", "cancelled"):
+                if jrow["status"] in ("completed", "failed", "risk_stop", "cancelled"):
                     return
 
                 while True:
@@ -988,9 +1070,15 @@ class UnipusHandler(BaseHTTPRequestHandler):
 
         m_job = re.match(r"^/api/jobs/([a-zA-Z0-9_-]+)$", path)
         if m_job:
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录"}, 401)
             job_id = m_job.group(1)
             conn = open_app_db()
-            jrow = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            jrow = conn.execute("SELECT * FROM jobs WHERE id=? AND site_user_id=?", (job_id, user["id"])).fetchone()
+            if not jrow:
+                conn.close()
+                return self._send_json({"ok": False, "error": "任务不存在或无权查看"}, 404)
             logs = [
                 dict(r)
                 for r in conn.execute(
@@ -998,8 +1086,6 @@ class UnipusHandler(BaseHTTPRequestHandler):
                 ).fetchall()
             ]
             conn.close()
-            if not jrow:
-                return self._send_json({"ok": False, "error": "任务不存在"}, 404)
             return self._send_json({"ok": True, "job": _serialize_job(jrow), "logs": logs})
 
         return self._serve_static(path)
@@ -1009,7 +1095,79 @@ class UnipusHandler(BaseHTTPRequestHandler):
         path = parsed.path
         body = self._read_json()
 
+        # ---------------- 账号注册 / 登录 / 退出 ----------------
+        if path == "/api/auth/register":
+            username = str(body.get("username") or "").strip()
+            email = str(body.get("email") or "").strip().lower()
+            password = str(body.get("password") or "")
+            if not username and email:
+                username = email.split("@", 1)[0][:20]
+            if not _USERNAME_RE.match(username):
+                return self._send_json({"ok": False, "error": "用户名需为 3–24 位中英文、数字或下划线"}, 400)
+            if email and not _EMAIL_RE.match(email):
+                return self._send_json({"ok": False, "error": "请输入合法的邮箱格式"}, 400)
+            if len(password) < 6:
+                return self._send_json({"ok": False, "error": "密码至少 6 位"}, 400)
+
+            conn = open_app_db()
+            if conn.execute("SELECT 1 FROM site_users WHERE lower(username)=lower(?)", (username,)).fetchone():
+                conn.close()
+                return self._send_json({"ok": False, "error": "该用户名已被注册"}, 409)
+            if email and conn.execute("SELECT 1 FROM site_users WHERE lower(email)=lower(?)", (email,)).fetchone():
+                conn.close()
+                return self._send_json({"ok": False, "error": "该邮箱已被注册"}, 409)
+
+            uid = f"usr_{secrets.token_hex(8)}"
+            ts = now_iso()
+            conn.execute(
+                "INSERT INTO site_users (id, username, email, password_hash, credits, total_runs, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+                (uid, username, email or None, hash_password(password), FREE_TRIAL_CREDITS, ts, ts),
+            )
+            conn.commit()
+            urow = conn.execute("SELECT * FROM site_users WHERE id=?", (uid,)).fetchone()
+            conn.close()
+            cookie = self._create_session_cookie(uid)
+            return self._send_json(
+                {"ok": True, "user": serialize_site_user(urow)},
+                status=201,
+                extra_headers=[("Set-Cookie", cookie)],
+            )
+
+        if path == "/api/auth/login":
+            identifier = str(body.get("identifier") or body.get("username") or body.get("email") or "").strip()
+            password = str(body.get("password") or "")
+            if not identifier or not password:
+                return self._send_json({"ok": False, "error": "请输入用户名/邮箱与密码"}, 400)
+            conn = open_app_db()
+            urow = conn.execute(
+                "SELECT * FROM site_users WHERE lower(username)=lower(?) OR lower(email)=lower(?)",
+                (identifier, identifier),
+            ).fetchone()
+            conn.close()
+            if not urow or not verify_password(password, urow["password_hash"]):
+                return self._send_json({"ok": False, "error": "用户名/邮箱或密码错误"}, 401)
+            cookie = self._create_session_cookie(urow["id"])
+            return self._send_json(
+                {"ok": True, "user": serialize_site_user(urow)},
+                extra_headers=[("Set-Cookie", cookie)],
+            )
+
+        if path == "/api/auth/logout":
+            tok = self._get_session_token()
+            if tok:
+                conn = open_app_db()
+                conn.execute("DELETE FROM sessions WHERE token=?", (tok,))
+                conn.commit()
+                conn.close()
+            clear_cookie = f"{SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+            return self._send_json({"ok": True}, extra_headers=[("Set-Cookie", clear_cookie)])
+
+        # ---------------- 以下业务接口均要求已登录站点账号 ----------------
         if path == "/api/jobs":
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录或注册账号后再提交自动任务"}, 401)
             account = str(body.get("account") or "").strip()
             password = str(body.get("password") or "")
             if not account or not password:
@@ -1027,40 +1185,41 @@ class UnipusHandler(BaseHTTPRequestHandler):
             include_done = 1 if body.get("include_done") else 0
             task_limit = max(0, min(50, int(body.get("task_limit") or 0)))
 
-            # 预演模式（preview）免费不扣额度；实际作答提交按单元数扣额度
             cost = 0 if mode == "preview" else len(units)
             conn = open_app_db()
-            user = ensure_user(conn, account)
-            if cost > 0 and user["credits"] < cost:
+            cur_credits = conn.execute("SELECT credits FROM site_users WHERE id=?", (user["id"],)).fetchone()[0]
+            if cost > 0 and cur_credits < cost:
                 conn.close()
                 return self._send_json({
                     "ok": False,
                     "need_recharge": True,
-                    "credits": user["credits"],
+                    "credits": cur_credits,
                     "required": cost,
-                    "error": f"当前剩余额度 {user['credits']} 单元，本次任务需要 {cost} 单元，请先使用卡密兑换或充值。",
+                    "error": f"当前剩余额度 {cur_credits} 单元，本次任务需要 {cost} 单元，请先前往「额度与充值」兑换卡密或充值。",
                 }, 402)
 
             job_id = f"job_{int(time.time())}_{secrets.token_hex(3)}"
             ts = now_iso()
+            ah = hash_account(account)
+            disp = mask_account(account)
             if cost > 0:
                 conn.execute(
-                    "UPDATE users SET credits = credits - ?, total_runs = total_runs + 1, updated_at=? WHERE account_hash=?",
-                    (cost, ts, user["account_hash"]),
+                    "UPDATE site_users SET credits = credits - ?, total_runs = total_runs + 1, updated_at=? WHERE id=?",
+                    (cost, ts, user["id"]),
                 )
             else:
                 conn.execute(
-                    "UPDATE users SET total_runs = total_runs + 1, updated_at=? WHERE account_hash=?",
-                    (ts, user["account_hash"]),
+                    "UPDATE site_users SET total_runs = total_runs + 1, updated_at=? WHERE id=?",
+                    (ts, user["id"]),
                 )
             conn.execute(
-                "INSERT INTO jobs (id, account_hash, display_account, course_name, book_query, unit_spec, mode, stay_min, unit_stay_min, required_only, include_done, task_limit, credit_cost, status, current_step, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', '已进入排队队列', ?)",
-                (job_id, user["account_hash"], user["display_account"], course_name, book_query, ",".join(map(str, units)), mode, stay_min, unit_stay_min, required_only, include_done, task_limit, cost, ts),
+                "INSERT INTO jobs (id, site_user_id, account_hash, display_account, course_name, book_query, unit_spec, mode, stay_min, unit_stay_min, required_only, include_done, task_limit, credit_cost, status, current_step, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', '已进入排队队列', ?)",
+                (job_id, user["id"], ah, disp, course_name, book_query, ",".join(map(str, units)), mode, stay_min, unit_stay_min, required_only, include_done, task_limit, cost, ts),
             )
             conn.commit()
             jrow = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
-            new_credits = conn.execute("SELECT credits FROM users WHERE account_hash=?", (user["account_hash"],)).fetchone()[0]
+            new_credits = conn.execute("SELECT credits FROM site_users WHERE id=?", (user["id"],)).fetchone()[0]
             conn.close()
 
             with _CREDS_LOCK:
@@ -1075,27 +1234,36 @@ class UnipusHandler(BaseHTTPRequestHandler):
 
         m_cancel = re.match(r"^/api/jobs/([a-zA-Z0-9_-]+)/cancel$", path)
         if m_cancel:
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录"}, 401)
             job_id = m_cancel.group(1)
+            conn = open_app_db()
+            row = conn.execute("SELECT status, site_user_id, credit_cost FROM jobs WHERE id=? AND site_user_id=?", (job_id, user["id"])).fetchone()
+            if not row:
+                conn.close()
+                return self._send_json({"ok": False, "error": "任务不存在或无权操作"}, 404)
             _CANCEL_FLAGS.add(job_id)
             with _CREDS_LOCK:
                 _JOB_CREDS.pop(job_id, None)
-            conn = open_app_db()
-            row = conn.execute("SELECT status, account_hash, credit_cost FROM jobs WHERE id=?", (job_id,)).fetchone()
-            if row and row["status"] == "queued":
+            if row["status"] == "queued":
                 conn.execute("UPDATE jobs SET status='cancelled', current_step='已取消（额度已退回）', finished_at=? WHERE id=?", (now_iso(), job_id))
                 if row["credit_cost"] > 0:
-                    conn.execute("UPDATE users SET credits = credits + ?, updated_at=? WHERE account_hash=?", (row["credit_cost"], now_iso(), row["account_hash"]))
+                    conn.execute("UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?", (row["credit_cost"], now_iso(), user["id"]))
                 conn.commit()
             conn.close()
             return self._send_json({"ok": True, "job_id": job_id})
 
         if path == "/api/courses/probe":
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录账号后再拉取 U校园课程"}, 401)
             account = str(body.get("account") or "").strip()
             password = str(body.get("password") or "")
             if not account or not password:
                 return self._send_json({"ok": False, "error": "请先输入 U校园账号与密码"}, 400)
             if _ACTIVE_JOB_ID is not None:
-                return self._send_json({"ok": False, "error": "当前有运行中任务，请等待该任务完成后再拉取课程（手机单核防 OOM 保护）"}, 429)
+                return self._send_json({"ok": False, "error": "当前队列有任务正在执行，请稍候片刻再拉取课程"}, 429)
             if not _PROBE_LOCK.acquire(blocking=False):
                 return self._send_json({"ok": False, "error": "已有探测请求进行中，请稍候"}, 429)
             proc = drive = prof = None
@@ -1122,12 +1290,13 @@ class UnipusHandler(BaseHTTPRequestHandler):
                 _PROBE_LOCK.release()
 
         if path == "/api/billing/redeem":
-            account = str(body.get("account") or "").strip()
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录账号后再兑换卡密"}, 401)
             code = str(body.get("code") or "").strip().upper()
-            if not account or not code:
-                return self._send_json({"ok": False, "error": "请输入账号与卡密"}, 400)
+            if not code:
+                return self._send_json({"ok": False, "error": "请输入卡密激活码"}, 400)
             conn = open_app_db()
-            user = ensure_user(conn, account)
             crow = conn.execute("SELECT * FROM redeem_codes WHERE code=?", (code,)).fetchone()
             if not crow:
                 conn.close()
@@ -1138,20 +1307,20 @@ class UnipusHandler(BaseHTTPRequestHandler):
             ts = now_iso()
             conn.execute(
                 "UPDATE redeem_codes SET status='used', used_by=?, used_at=? WHERE code=?",
-                (user["account_hash"], ts, code),
+                (user["id"], ts, code),
             )
             conn.execute(
-                "UPDATE users SET credits = credits + ?, updated_at=? WHERE account_hash=?",
-                (crow["credits"], ts, user["account_hash"]),
+                "UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?",
+                (crow["credits"], ts, user["id"]),
             )
             order_no = f"CK{int(time.time())}{secrets.token_hex(2).upper()}"
             conn.execute(
-                "INSERT INTO orders (order_no, account_hash, display_account, plan_id, plan_name, amount_fen, credits, channel, status, created_at, paid_at) "
-                "VALUES (?, ?, ?, 'card_key', ?, 0, ?, 'card_key', 'paid', ?, ?)",
-                (order_no, user["account_hash"], user["display_account"], crow["plan_name"], crow["credits"], ts, ts),
+                "INSERT INTO orders (order_no, site_user_id, account_hash, display_account, plan_id, plan_name, amount_fen, credits, channel, status, created_at, paid_at) "
+                "VALUES (?, ?, ?, ?, 'card_key', ?, 0, ?, 'card_key', 'paid', ?, ?)",
+                (order_no, user["id"], user["id"], user["username"], crow["plan_name"], crow["credits"], ts, ts),
             )
             conn.commit()
-            new_credits = conn.execute("SELECT credits FROM users WHERE account_hash=?", (user["account_hash"],)).fetchone()[0]
+            new_credits = conn.execute("SELECT credits FROM site_users WHERE id=?", (user["id"],)).fetchone()[0]
             conn.close()
             return self._send_json({
                 "ok": True,
@@ -1162,24 +1331,25 @@ class UnipusHandler(BaseHTTPRequestHandler):
             })
 
         if path == "/api/billing/order":
-            account = str(body.get("account") or "").strip()
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录或注册账号后再充值"}, 401)
             plan_id = str(body.get("plan_id") or "").strip()
             channel = str(body.get("channel") or "alipay").strip()
             plan = next((p for p in PLANS if p["id"] == plan_id), None)
-            if not account or not plan:
-                return self._send_json({"ok": False, "error": "请选择有效套餐并填写账号"}, 400)
+            if not plan:
+                return self._send_json({"ok": False, "error": "请选择有效套餐"}, 400)
             qty = max(1, min(20, int(body.get("quantity") or 1))) if plan.get("allow_qty") else 1
             total_credits = plan["credits"] * qty
             total_fen = plan["amount_fen"] * qty
             plan_label = f"{plan['name']} × {qty}" if qty > 1 else plan["name"]
             conn = open_app_db()
-            user = ensure_user(conn, account)
             order_no = f"UP{int(time.time())}{secrets.token_hex(3).upper()}"
             ts = now_iso()
             conn.execute(
-                "INSERT INTO orders (order_no, account_hash, display_account, plan_id, plan_name, amount_fen, credits, channel, status, pay_url, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?)",
-                (order_no, user["account_hash"], user["display_account"], plan["id"], plan_label, total_fen, total_credits, channel, ts),
+                "INSERT INTO orders (order_no, site_user_id, account_hash, display_account, plan_id, plan_name, amount_fen, credits, channel, status, pay_url, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?)",
+                (order_no, user["id"], user["id"], user["username"], plan["id"], plan_label, total_fen, total_credits, channel, ts),
             )
             conn.commit()
             conn.close()
@@ -1189,12 +1359,11 @@ class UnipusHandler(BaseHTTPRequestHandler):
                 "plan": {**plan, "name": plan_label, "credits": total_credits, "amount_fen": total_fen, "price_label": f"¥{total_fen / 100:.2f}"},
                 "channel": channel,
                 "gateway_ready": False,
-                "message": "订单已生成！当前为支付网关预留态：后续接入支付宝/微信/易支付商户参数后将在此展示收款码并自动回调到账；当前可用卡密即时兑换测试。",
+                "message": "订单已生成！当前为支付网关预留态：后续接入支付宝当面付或易支付商户参数后将在此展示收款码并自动回调到账；当前可直接使用下方卡密兑换。",
             }, 201)
 
         m_wh = re.match(r"^/api/billing/webhook/([a-zA-Z0-9_-]+)$", path)
         if m_wh:
-            # 标准支付异步回调预留（HMAC-SHA256 验签：X-Pay-Signature = hmac(PAY_SECRET, order_no)）
             order_no = str(body.get("order_no") or "").strip()
             sig = (self.headers.get("X-Pay-Signature") or str(body.get("sign") or "")).strip()
             expected = hmac.new(PAY_SECRET.encode(), order_no.encode(), hashlib.sha256).hexdigest()
@@ -1210,10 +1379,11 @@ class UnipusHandler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": True, "already_paid": True})
             ts = now_iso()
             conn.execute("UPDATE orders SET status='paid', paid_at=? WHERE order_no=?", (ts, order_no))
-            conn.execute(
-                "UPDATE users SET credits = credits + ?, updated_at=? WHERE account_hash=?",
-                (orow["credits"], ts, orow["account_hash"]),
-            )
+            if orow["site_user_id"]:
+                conn.execute(
+                    "UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?",
+                    (orow["credits"], ts, orow["site_user_id"]),
+                )
             conn.commit()
             conn.close()
             return self._send_json({"ok": True, "order_no": order_no, "credited": orow["credits"]})
@@ -1222,8 +1392,8 @@ class UnipusHandler(BaseHTTPRequestHandler):
             token = (self.headers.get("X-Admin-Secret") or str(body.get("secret") or "")).strip()
             if not hmac.compare_digest(token, ADMIN_SECRET):
                 return self._send_json({"ok": False, "error": "管理员密钥错误"}, 403)
-            count = max(1, min(50, int(body.get("count") or 1)))
-            credits = max(1, min(200, int(body.get("credits") or 10)))
+            count = max(1, min(100, int(body.get("count") or 1)))
+            credits = max(1, min(200, int(body.get("credits") or 8)))
             plan_name = str(body.get("plan_name") or f"卡密充值（{credits} 单元）")
             codes = []
             ts = now_iso()
@@ -1246,24 +1416,27 @@ def main():
     ap = argparse.ArgumentParser(description="Unipus Studio Web Console Server")
     ap.add_argument("--host", default=HOST)
     ap.add_argument("--port", type=int, default=PORT)
-    ap.add_argument("--mint-code", type=int, default=0, help="生成一张指定额度的卡密并退出")
+    ap.add_argument("--mint-code", type=int, default=0, help="生成指定额度的卡密并退出")
+    ap.add_argument("--count", type=int, default=1, help="配合 --mint-code 批量生成张数")
     args = ap.parse_args()
 
     init_app_db()
 
     if args.mint_code > 0:
-        code = f"UP-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+        n = max(1, min(100, args.count))
         conn = open_app_db()
-        conn.execute(
-            "INSERT INTO redeem_codes (code, credits, plan_name, status, created_at) VALUES (?, ?, ?, 'unused', ?)",
-            (code, args.mint_code, f"手动签发卡密（{args.mint_code} 单元）", now_iso()),
-        )
+        ts = now_iso()
+        for _ in range(n):
+            code = f"UP-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+            conn.execute(
+                "INSERT INTO redeem_codes (code, credits, plan_name, status, created_at) VALUES (?, ?, ?, 'unused', ?)",
+                (code, args.mint_code, f"手动签发卡密（{args.mint_code} 单元）", ts),
+            )
+            print(f"{code}  ({args.mint_code} 单元)")
         conn.commit()
         conn.close()
-        print(f"已生成卡密：{code}（{args.mint_code} 单元）")
         return
 
-    # 启动时确保 RAG 索引存在
     if not kb_rag.DB_FILE.exists():
         print("[web] 首次启动，正在构建本地 SQLite RAG 索引...")
         kb_rag.open_db().close()
