@@ -363,6 +363,43 @@ def stop_ephemeral_driver(proc, drive, prof):
     shutil.rmtree(prof, ignore_errors=True)
 
 
+def _flatten_courses_data(raw_courses) -> list[dict]:
+    """兼容 list_courses.js 返回的 {courses: [{course, books: [...], progress: [...]}]} 结构，展开为可点击教材条目。"""
+    items = raw_courses.get("courses") or raw_courses.get("list") or [] if isinstance(raw_courses, dict) else (raw_courses or [])
+    out = []
+    seen = set()
+    for c in items:
+        if not isinstance(c, dict):
+            continue
+        blob = json.dumps(c, ensure_ascii=False)
+        expired = bool(re.search(r"已过期", blob))
+        course_label = (c.get("course") or c.get("title") or c.get("name") or c.get("courseName") or "").strip()
+        books = c.get("books") or []
+        if isinstance(books, list) and books:
+            for b in books:
+                bt = str(b or "").strip()
+                if not bt or re.match(r"^(?:课程名称|班级名称|记分周期|主讲教师)", bt):
+                    continue
+                if bt in seen:
+                    continue
+                seen.add(bt)
+                out.append({
+                    "title": bt,
+                    "course": course_label,
+                    "expired": expired or ("已过期" in bt),
+                    "suggested_book": match_kb_book_for_course(bt),
+                })
+        elif course_label and course_label not in seen:
+            seen.add(course_label)
+            out.append({
+                "title": course_label,
+                "course": course_label,
+                "expired": expired,
+                "suggested_book": match_kb_book_for_course(course_label),
+            })
+    return out
+
+
 def match_kb_book_for_course(course_title: str, url: str = "") -> str:
     """根据课程标题或 URL 自动匹配最贴近的本地 RAG 教材名。"""
     if url:
@@ -473,20 +510,15 @@ def run_job_execution(job_id: str):
         update_job_fields(job_id, current_step="正在拉取课程目录...")
 
         cr = drive.call("courses", timeout=60)
-        courses = cr.get("data") or []
-        if isinstance(courses, dict):
-            courses = courses.get("courses") or courses.get("list") or []
-        append_log(job_id, f"检测到 {len(courses)} 门课程")
+        courses = _flatten_courses_data(cr.get("data"))
+        append_log(job_id, f"检测到 {len(courses)} 本课程教材")
 
         target_course = (job["course_name"] or "").strip()
         if not target_course:
-            active_courses = [
-                c for c in courses
-                if not re.search(r"已过期|未激活", json.dumps(c, ensure_ascii=False))
-            ]
+            active_courses = [c for c in courses if not c.get("expired")]
             pick = active_courses[0] if active_courses else (courses[0] if courses else None)
             if pick:
-                target_course = (pick.get("title") or pick.get("name") or pick.get("courseName") or "").strip()
+                target_course = pick["title"]
         if not target_course:
             refund_needed = True
             raise RuntimeError("未在账号下检测到可用课程，请确认已激活 U校园课程")
@@ -1042,19 +1074,7 @@ class UnipusHandler(BaseHTTPRequestHandler):
                         hint = (lr.get("bodyText0") or lr.get("reason") or "登录失败").strip()[:120]
                         return self._send_json({"ok": False, "error": f"登录未通过：{hint}"}, 401)
                 cr = drive.call("courses", timeout=45)
-                courses = cr.get("data") or []
-                if isinstance(courses, dict):
-                    courses = courses.get("courses") or courses.get("list") or []
-                enriched = []
-                for c in courses:
-                    title = (c.get("title") or c.get("name") or c.get("courseName") or "").strip()
-                    if not title:
-                        continue
-                    enriched.append({
-                        "title": title,
-                        "expired": bool(re.search(r"已过期", json.dumps(c, ensure_ascii=False))),
-                        "suggested_book": match_kb_book_for_course(title),
-                    })
+                enriched = _flatten_courses_data(cr.get("data"))
                 return self._send_json({"ok": True, "courses": enriched})
             except Exception as e:
                 return self._send_json({"ok": False, "error": str(e)}, 500)
