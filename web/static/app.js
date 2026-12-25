@@ -5,6 +5,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   let currentUser = null;
+  let siteInfoCache = { announcements: [], contact: {}, promos: [] };
 
   // ---------------- 0. Google 风格明暗主题切换 ----------------
   const schemeMeta = document.querySelector('meta[name="color-scheme"]');
@@ -311,11 +312,14 @@
 
   const detailDialog = $('detail-dialog');
   const authDialog = $('auth-dialog');
+  const reportDialog = $('report-dialog');
   bindDialogLightDismiss(detailDialog);
   bindDialogLightDismiss(authDialog);
+  bindDialogLightDismiss(reportDialog);
 
   $('dialog-close').addEventListener('click', () => detailDialog.close());
   $('auth-dialog-close').addEventListener('click', () => authDialog.close());
+  $('report-dialog-close').addEventListener('click', () => reportDialog.close());
 
   const openModal = (title, html) => {
     $('dialog-title').textContent = title;
@@ -688,9 +692,10 @@
           </figure>
         </div>
         <p style="color: var(--text-muted); font-size: var(--text-sm); margin-top: 14px;">
-          付款完成后可关闭此窗等待余额刷新；若有站长发放的激活卡密，也可直接在页面下方兑换即时到账。
+          付款完成后可关闭此窗等待余额刷新；如长时间未到账可<button type="button" class="link-btn" data-open-contact-inline>联系站长核销</button>，若有激活卡密也可直接在下方兑换即时到账。
         </p>
       `);
+      $('dialog-body').querySelector('[data-open-contact-inline]')?.addEventListener('click', () => openContactModal());
     } catch (e) {
       showBanner($('redeem-feedback'), '网络异常：' + e.message, 'err');
     }
@@ -1023,8 +1028,223 @@
     }
   });
 
+  // ---------------- 13. 站点公告、站长联系方式与充值页推广位 ----------------
+  const NOTICE_LEVEL_LABEL = { info: '站点公告', ok: '功能更新', warn: '重要通知' };
+
+  function openNoticesModal() {
+    const list = siteInfoCache.announcements || [];
+    const html = list.length
+      ? list.map((n) => `
+          <article class="notice-card">
+            <div class="notice-card-head">
+              <span class="notice-card-title">${esc(n.title)}</span>
+              <span class="notice-card-time">${esc((n.created_at || '').replace('T', ' ').slice(0, 16))}</span>
+            </div>
+            <p class="notice-card-body">${esc(n.content)}</p>
+          </article>
+        `).join('')
+      : '<p style="color: var(--text-muted);">当前暂无公告。</p>';
+    openModal('站点公告', html);
+  }
+
+  function openContactModal() {
+    const c = siteInfoCache.contact || {};
+    const rows = [];
+    if (c.email) {
+      rows.push({
+        label: '站长邮箱',
+        valHtml: `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>`,
+        copy: c.email,
+      });
+    }
+    if (c.wechat) rows.push({ label: '站长微信', valHtml: esc(c.wechat), copy: c.wechat });
+    if (c.qq) rows.push({ label: '站长 QQ', valHtml: esc(c.qq), copy: c.qq });
+    if (c.qq_group) rows.push({ label: '交流 QQ 群', valHtml: esc(c.qq_group), copy: c.qq_group });
+    if (c.hours) rows.push({ label: '服务时间', valHtml: esc(c.hours), copy: '' });
+    if (c.github) {
+      rows.push({
+        label: 'GitHub',
+        valHtml: `<a href="${esc(c.github)}" target="_blank" rel="noopener noreferrer">${esc(c.github.replace(/^https?:\/\//, ''))}</a>`,
+        copy: '',
+      });
+    }
+
+    const rowsHtml = rows.map((r) => `
+      <div class="contact-row">
+        <span class="contact-label">${esc(r.label)}</span>
+        <span class="contact-val">${r.valHtml}</span>
+        ${r.copy ? `<button type="button" class="icon-btn btn-copy-contact" data-copy="${esc(r.copy)}">复制</button>` : ''}
+      </div>
+    `).join('');
+
+    openModal(c.title || '联系站长', `
+      <div class="contact-list">${rowsHtml || '<p style="color: var(--text-muted);">站长暂未配置公开联系方式。</p>'}</div>
+      ${c.note ? `<p style="margin: 0 0 14px; font-size: var(--text-sm); color: var(--text-muted);">${esc(c.note)}</p>` : ''}
+      <div style="display: flex; justify-content: flex-end;">
+        <button type="button" class="btn-tonal btn-sm" id="btn-contact-to-report">系统故障？点此在线上报</button>
+      </div>
+    `);
+
+    $('btn-contact-to-report')?.addEventListener('click', () => {
+      detailDialog.close();
+      openReportModal();
+    });
+
+    $('dialog-body').querySelectorAll('.btn-copy-contact').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(btn.dataset.copy);
+          btn.textContent = '已复制';
+          setTimeout(() => { btn.textContent = '复制'; }, 1600);
+        } catch {
+          btn.textContent = btn.dataset.copy;
+        }
+      });
+    });
+  }
+
+  function renderSiteInfo(info) {
+    siteInfoCache = info || { announcements: [], contact: {}, promos: [] };
+
+    // 1. 顶部最新公告条
+    const notices = siteInfoCache.announcements || [];
+    const bar = $('notice-bar');
+    if (notices.length) {
+      const top = notices[0];
+      let dismissedId = '';
+      try { dismissedId = localStorage.getItem('unipus_dismissed_notice') || ''; } catch {}
+      bar.className = `notice-bar is-${top.level || 'info'}`;
+      $('notice-tag').textContent = NOTICE_LEVEL_LABEL[top.level] || '公告';
+      $('notice-title').textContent = top.title || '';
+      $('notice-snippet').textContent = top.content || '';
+      bar.dataset.noticeId = String(top.id);
+      bar.hidden = String(top.id) === dismissedId;
+    } else {
+      bar.hidden = true;
+    }
+
+    // 2. 页脚邮箱快捷显示
+    const email = siteInfoCache.contact?.email || '';
+    const emailLink = $('footer-email-link');
+    if (email) {
+      emailLink.href = `mailto:${email}`;
+      emailLink.textContent = email;
+      emailLink.hidden = false;
+    } else {
+      emailLink.hidden = true;
+    }
+
+    // 3. 充值页推广广告位
+    const promos = siteInfoCache.promos || [];
+    const promoSec = $('promo-section');
+    const promoGrid = $('promo-grid');
+    if (!promos.length) {
+      promoSec.hidden = true;
+      return;
+    }
+    promoSec.hidden = false;
+    promoGrid.innerHTML = promos.map((p) => {
+      const hasUrl = Boolean((p.url || '').trim());
+      const actionHtml = hasUrl
+        ? `<a class="btn-tonal btn-sm promo-link" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer sponsored">${esc(p.cta || '了解详情')}</a>`
+        : `<button type="button" class="btn-tonal btn-sm btn-promo-inquire">${esc(p.cta || '商务合作咨询')}</button>`;
+      return `
+        <article class="promo-card ${hasUrl ? 'has-url' : ''}">
+          <div class="promo-head">
+            <span class="promo-badge">${esc(p.badge || '合作推广')}</span>
+            <span class="promo-slot-id">展位 #${esc(p.slot)}</span>
+          </div>
+          <div class="promo-title">${esc(p.title)}</div>
+          <p class="promo-desc">${esc(p.desc)}</p>
+          <div class="promo-foot">${actionHtml}</div>
+        </article>
+      `;
+    }).join('');
+
+    promoGrid.querySelectorAll('.btn-promo-inquire').forEach((btn) => {
+      btn.addEventListener('click', openContactModal);
+    });
+  }
+
+  async function loadSiteInfo() {
+    try {
+      const r = await fetch('./api/site/info');
+      const d = await r.json();
+      if (d.ok) renderSiteInfo(d);
+    } catch {}
+  }
+
+  function openReportModal(presetCategory = '', presetJobId = '') {
+    $('report-feedback').hidden = true;
+    $('report-mailto-wrap').hidden = true;
+    if (presetCategory) $('report-category').value = presetCategory;
+    $('report-job-id').value = presetJobId || activeJobId || '';
+    if (currentUser?.email && !$('report-contact').value.trim()) {
+      $('report-contact').value = currentUser.email;
+    }
+    reportDialog.showModal();
+  }
+
+  $('report-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const detail = $('report-detail').value.trim();
+    if (detail.length < 4) {
+      showBanner($('report-feedback'), '请至少输入 4 个字的故障现象描述。', 'err');
+      $('report-detail').focus();
+      return;
+    }
+    const category = $('report-category').value;
+    const jobId = $('report-job-id').value.trim();
+    const userContact = $('report-contact').value.trim();
+    const btn = $('btn-submit-report');
+    btn.disabled = true;
+    btn.textContent = '提交中...';
+    try {
+      const r = await fetch('./api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category, job_id: jobId, user_contact: userContact, detail }),
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        showBanner($('report-feedback'), d.error || '提交失败', 'err');
+        return;
+      }
+      showBanner($('report-feedback'), d.message || `故障工单 #${d.report_id} 已记录！`, 'ok');
+      const ownerEmail = d.owner_email || siteInfoCache.contact?.email || '';
+      if (ownerEmail) {
+        const subject = encodeURIComponent(`[Unipus Studio 故障#${d.report_id}] ${category}`);
+        const body = encodeURIComponent(`故障单号：#${d.report_id}\n类型：${category}\n关联任务/订单号：${jobId || '无'}\n反馈人联系：${userContact || currentUser?.username || '游客'}\n\n故障描述：\n${detail}`);
+        const mBtn = $('report-mailto-btn');
+        mBtn.href = `mailto:${ownerEmail}?subject=${subject}&body=${body}`;
+        mBtn.textContent = `一键发邮件直达站长 (${ownerEmail})`;
+        $('report-mailto-wrap').hidden = false;
+      }
+      $('report-detail').value = '';
+    } catch (err) {
+      showBanner($('report-feedback'), '网络异常：' + err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '提交故障上报';
+    }
+  });
+
+  $('btn-monitor-report').addEventListener('click', () => openReportModal('任务执行失败 / 报错', activeJobId || ''));
+  $('btn-footer-report').addEventListener('click', () => openReportModal());
+  $('btn-open-notices').addEventListener('click', openNoticesModal);
+  $('btn-footer-notices').addEventListener('click', openNoticesModal);
+  $('btn-dismiss-notice').addEventListener('click', () => {
+    const nid = $('notice-bar').dataset.noticeId || '';
+    try { if (nid) localStorage.setItem('unipus_dismissed_notice', nid); } catch {}
+    $('notice-bar').hidden = true;
+  });
+  $('btn-footer-contact').addEventListener('click', openContactModal);
+  $('btn-billing-contact').addEventListener('click', openContactModal);
+  $('btn-promo-contact').addEventListener('click', openContactModal);
+
   // 启动加载
   loadHealth();
+  loadSiteInfo();
   loadBooksDatalist();
   loadBillingPlans();
   refreshMe();

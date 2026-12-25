@@ -62,6 +62,19 @@
   </header>
 
   <main class="shell" id="workspace">
+    <!-- ==================== 顶部站点公告栏（有新公告自动展示） ==================== -->
+    <aside class="notice-bar is-info" id="notice-bar" aria-label="站点公告" hidden>
+      <div class="notice-main">
+        <span class="notice-tag" id="notice-tag">公告</span>
+        <span class="notice-title" id="notice-title"></span>
+        <span class="notice-snippet" id="notice-snippet"></span>
+      </div>
+      <div class="notice-actions">
+        <button type="button" class="link-btn" id="btn-open-notices">查看详情</button>
+        <button type="button" class="icon-btn notice-close" id="btn-dismiss-notice" aria-label="暂时收起本条公告">收起</button>
+      </div>
+    </aside>
+
     <!-- ==================== 面板 1：自动任务工作台 ==================== -->
     <section id="panel-run" role="tabpanel" aria-labelledby="tab-run" class="panel">
       <div class="workspace-grid">
@@ -247,7 +260,10 @@
           <div class="surface-block">
             <div class="block-head">
               <h2 class="section-title">实时执行监视器</h2>
-              <button type="button" class="btn-text-danger" id="btn-cancel-job" hidden>中止当前任务</button>
+              <div style="display: inline-flex; align-items: center; gap: 8px;">
+                <button type="button" class="icon-btn" id="btn-monitor-report">报告故障</button>
+                <button type="button" class="btn-text-danger" id="btn-cancel-job" hidden>中止当前任务</button>
+              </div>
             </div>
 
             <div class="progress-summary" id="active-summary">
@@ -382,7 +398,7 @@
 
         <div class="surface-block">
           <h2 class="section-title">扫码支付通道（微信 / 支付宝）</h2>
-          <p class="section-desc">先在左侧选择方案生成订单，再用微信或支付宝扫码支付对应金额，转账备注填写你的本站用户名或订单号，核对后即刻到账。</p>
+          <p class="section-desc">先在左侧选择方案生成订单，再用微信或支付宝扫码支付对应金额，转账备注填写你的本站用户名或订单号，核对后即刻到账。<button type="button" class="link-btn" id="btn-billing-contact">联系站长催单 / 售后</button></p>
 
           <div class="qr-grid">
             <figure class="qr-card qr-wechat">
@@ -431,8 +447,36 @@
           <ul class="channel-list" id="channel-list"></ul>
         </div>
       </div>
+
+      <!-- 充值页预留推广广告位 -->
+      <section class="surface-block promo-band" id="promo-section" aria-labelledby="promo-heading" hidden>
+        <div class="block-head" style="margin-bottom: 12px;">
+          <div>
+            <h2 class="section-title" id="promo-heading">精选推荐与推广位</h2>
+            <p class="hint" style="margin-top: 2px;">充值页专属合作展示区，支持校园工具、学习资料与精选服务投放。</p>
+          </div>
+          <button type="button" class="link-btn" id="btn-promo-contact">投放 / 商务合作</button>
+        </div>
+        <div class="promo-grid" id="promo-grid"></div>
+      </section>
     </section>
   </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-left">
+        <strong>Unipus Studio</strong>
+        <span>本地 58 本外研社教材 RAG 助学控制台 · 按需扫描必修单元</span>
+      </div>
+      <div class="footer-links">
+        <button type="button" class="link-btn" id="btn-footer-report">报告故障</button>
+        <button type="button" class="link-btn" id="btn-footer-notices">站点公告</button>
+        <button type="button" class="link-btn" id="btn-footer-contact">联系站长</button>
+        <a class="footer-ext" id="footer-email-link" href="#" hidden></a>
+        <a class="footer-ext" href="https://github.com/Han-maker-wp/unipus-agent" target="_blank" rel="noopener noreferrer">GitHub 开源项目</a>
+      </div>
+    </div>
+  </footer>
 
   <!-- 原生模态框 1：登录 / 注册账号 -->
   <dialog id="auth-dialog" class="g-dialog auth-dialog" closedby="any" aria-labelledby="auth-dialog-title">
@@ -553,6 +597,49 @@
       <button type="button" class="icon-btn" id="dialog-close" aria-label="关闭弹窗">关闭</button>
     </div>
     <div id="dialog-body" class="dialog-body"></div>
+  </dialog>
+
+  <!-- 原生模态框 3：故障上报工单 -->
+  <dialog id="report-dialog" class="g-dialog auth-dialog" closedby="any" aria-labelledby="report-dialog-title">
+    <div class="dialog-header">
+      <h2 id="report-dialog-title" class="section-title">故障上报与维护反馈</h2>
+      <button type="button" class="icon-btn" id="report-dialog-close" aria-label="关闭故障上报窗口">关闭</button>
+    </div>
+    <div class="dialog-body">
+      <p class="hint" style="margin: 0 0 14px;">遇到服务报错、无法登录、扫描失败或充值未到账时，请在此一键上报，站长将第一时间排查修复。</p>
+      <div id="report-feedback" class="feedback-banner" role="status" aria-live="polite" hidden></div>
+      <div id="report-mailto-wrap" style="margin-bottom: 14px;" hidden>
+        <a id="report-mailto-btn" class="btn-tonal btn-sm promo-link" href="#">同时通过邮箱直达站长</a>
+      </div>
+      <form id="report-form" action="./api/reports" method="POST" novalidate>
+        <div class="field">
+          <label for="report-category">故障类型</label>
+          <select id="report-category" name="category">
+            <option value="任务执行失败 / 报错">任务执行失败 / 报错</option>
+            <option value="扫码充值未到账">扫码充值未到账</option>
+            <option value="课程或必修目录扫描异常">课程或必修目录扫描异常</option>
+            <option value="题库缺书或答案有误">题库缺书或答案有误</option>
+            <option value="页面访问或服务器异常">页面访问或服务器异常</option>
+            <option value="其他建议">其他建议</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="report-job-id">关联任务号 / 订单号（可选）</label>
+          <input type="text" id="report-job-id" name="job_id" placeholder="自动填入当前任务号，或填写充值订单号">
+        </div>
+        <div class="field">
+          <label for="report-contact">你的联系方式（可选，方便站长回复）</label>
+          <input type="text" id="report-contact" name="user_contact" placeholder="邮箱 / QQ / 微信（选填）">
+        </div>
+        <div class="field">
+          <label for="report-detail">故障现象描述 <span class="req" aria-hidden="true">*</span></label>
+          <textarea id="report-detail" name="detail" rows="4" required minlength="4" placeholder="请简单描述你遇到的报错提示、课程名或操作步骤（至少 4 个字）" style="width: 100%; font: inherit; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); resize: vertical;"></textarea>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn-primary" id="btn-submit-report">提交故障上报</button>
+        </div>
+      </form>
+    </div>
   </dialog>
 
   <script src="./app.js" defer></script>

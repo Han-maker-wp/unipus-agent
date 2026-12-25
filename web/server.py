@@ -221,6 +221,32 @@ def init_app_db():
             message TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_job_logs_jid ON job_logs(job_id, id);
+
+        CREATE TABLE IF NOT EXISTS site_config (
+            key TEXT PRIMARY KEY,
+            value_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS announcements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            level TEXT NOT NULL DEFAULT 'info',
+            pinned INTEGER NOT NULL DEFAULT 1,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS issue_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            site_user_id TEXT NOT NULL DEFAULT '',
+            username TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT 'general',
+            job_id TEXT NOT NULL DEFAULT '',
+            user_contact TEXT NOT NULL DEFAULT '',
+            detail TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at TEXT NOT NULL
+        );
     """)
 
     # 兼容旧库平滑迁移新列
@@ -259,8 +285,98 @@ def init_app_db():
             "INSERT INTO redeem_codes (code, credits, plan_name, status, created_at) VALUES (?, ?, ?, 'unused', ?)",
             ("VIVO-DEMO-2026", 8, "站长测试整本体验卡（8 单元）", now_iso()),
         )
+
+    # 首次初始化写入站点公告、站长联系方式与充值页预留推广位
+    if conn.execute("SELECT COUNT(*) FROM announcements").fetchone()[0] == 0:
+        conn.execute(
+            "INSERT INTO announcements (title, content, level, pinned, active, created_at) VALUES (?, ?, 'info', 1, 1, ?)",
+            (
+                "欢迎使用 Unipus Studio · 支持扫描必修目录与精准计费",
+                "新用户注册即送 3 单元体验额度；提交任务前建议先点击「扫描必修目录」，精准识别老师布置的必修单元，无必修空单元将自动退回额度。扫码充值请备注本站用户名，核对后即刻到账。",
+                now_iso(),
+            ),
+        )
+
+    if not conn.execute("SELECT 1 FROM site_config WHERE key='contact'").fetchone():
+        default_contact = {
+            "title": "联系站长 / 核销与合作",
+            "email": os.environ.get("UNIPUS_CONTACT_EMAIL", ""),
+            "wechat": os.environ.get("UNIPUS_CONTACT_WECHAT", ""),
+            "qq": os.environ.get("UNIPUS_CONTACT_QQ", ""),
+            "qq_group": os.environ.get("UNIPUS_CONTACT_GROUP", ""),
+            "github": "https://github.com/Han-maker-wp/unipus-agent",
+            "hours": "每日 09:00 – 23:30",
+            "note": "扫码充值后若未及时到账，或需批量卡密、题库补充及商务推广合作，请通过以上方式联系站长并附上订单号或用户名。",
+        }
+        conn.execute(
+            "INSERT INTO site_config (key, value_json, updated_at) VALUES ('contact', ?, ?)",
+            (json.dumps(default_contact, ensure_ascii=False), now_iso()),
+        )
+
+    if not conn.execute("SELECT 1 FROM site_config WHERE key='promos'").fetchone():
+        default_promos = [
+            {
+                "slot": 1,
+                "enabled": True,
+                "badge": "推广位 · 预留",
+                "title": "校园精选学习工具 / 资料合作推广位",
+                "desc": "充值页高曝光专属展位，适合四六级/考研课程、效率工具、云服务或优质校园服务展示。",
+                "cta": "商务合作咨询",
+                "url": "",
+            },
+            {
+                "slot": 2,
+                "enabled": True,
+                "badge": "站长推荐 · 预留",
+                "title": "优质合作伙伴广告位招租",
+                "desc": "支持自定义标题、简介与外链跳转，站长后台 CLI 一键上线或更换，即刻生效。",
+                "cta": "联系站长投放",
+                "url": "",
+            },
+        ]
+        conn.execute(
+            "INSERT INTO site_config (key, value_json, updated_at) VALUES ('promos', ?, ?)",
+            (json.dumps(default_promos, ensure_ascii=False), now_iso()),
+        )
+
     conn.commit()
     conn.close()
+
+
+def _fire_alert_webhook(report_id: int, category: str, username: str, job_id: str, detail: str):
+    """可选：配置 UNIPUS_ALERT_WEBHOOK（如 Bark / 飞书 / 钉钉 / 企业微信 / Server酱）时异步秒推故障告警。"""
+    hook = os.environ.get("UNIPUS_ALERT_WEBHOOK", "").strip()
+    if not hook:
+        return
+    def _send():
+        try:
+            import urllib.request as _ur
+            title = f"[Unipus故障#{report_id}] {category}"
+            text = f"用户：{username or '游客'}\n任务/单号：{job_id or '-'}\n详情：{detail[:400]}"
+            payload = json.dumps({"title": title, "body": text, "msg_type": "text", "content": {"text": f"{title}\n{text}"}}, ensure_ascii=False).encode("utf-8")
+            req = _ur.Request(hook, data=payload, headers={"Content-Type": "application/json"})
+            _ur.urlopen(req, timeout=8).read()
+        except Exception:
+            pass
+    threading.Thread(target=_send, daemon=True).start()
+
+
+def get_site_info() -> dict:
+    conn = open_app_db()
+    notices = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, title, content, level, pinned, created_at FROM announcements "
+            "WHERE active=1 ORDER BY pinned DESC, id DESC LIMIT 10"
+        ).fetchall()
+    ]
+    c_row = conn.execute("SELECT value_json FROM site_config WHERE key='contact'").fetchone()
+    p_row = conn.execute("SELECT value_json FROM site_config WHERE key='promos'").fetchone()
+    conn.close()
+    contact = json.loads(c_row["value_json"]) if c_row else {}
+    promos = json.loads(p_row["value_json"]) if p_row else []
+    promos = [p for p in promos if p.get("enabled", True)]
+    return {"ok": True, "announcements": notices, "contact": contact, "promos": promos}
 
 
 def serialize_site_user(row) -> dict:
@@ -984,6 +1100,9 @@ class UnipusHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self._send_json(get_system_health())
 
+        if path == "/api/site/info":
+            return self._send_json(get_site_info())
+
         if path == "/api/auth/me":
             user = self._get_current_user()
             return self._send_json({"ok": True, "logged_in": bool(user), "user": user})
@@ -1534,6 +1653,38 @@ class UnipusHandler(BaseHTTPRequestHandler):
             conn.close()
             return self._send_json({"ok": True, "order_no": order_no, "credited": orow["credits"]})
 
+        # ---------------- 故障上报 / 问题反馈（游客与登录用户均可提交） ----------------
+        if path == "/api/reports":
+            user = self._get_current_user()
+            category = str(body.get("category") or "系统故障").strip()[:40]
+            job_id = str(body.get("job_id") or "").strip()[:64]
+            user_contact = str(body.get("user_contact") or "").strip()[:80]
+            detail = str(body.get("detail") or "").strip()[:1500]
+            if len(detail) < 4:
+                return self._send_json({"ok": False, "error": "请至少输入 4 个字的故障描述，方便站长快速定位。"}, 400)
+            ts = now_iso()
+            uid = user["id"] if user else ""
+            uname = user["username"] if user else "游客"
+            conn = open_app_db()
+            cur = conn.execute(
+                "INSERT INTO issue_reports (site_user_id, username, category, job_id, user_contact, detail, status, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'open', ?)",
+                (uid, uname, category, job_id, user_contact, detail, ts),
+            )
+            rid = cur.lastrowid
+            c_row = conn.execute("SELECT value_json FROM site_config WHERE key='contact'").fetchone()
+            conn.commit()
+            conn.close()
+            contact = json.loads(c_row["value_json"]) if c_row else {}
+            owner_email = (contact.get("email") or "").strip()
+            _fire_alert_webhook(rid, category, uname, job_id, detail)
+            return self._send_json({
+                "ok": True,
+                "report_id": rid,
+                "owner_email": owner_email,
+                "message": f"故障工单 #{rid} 已提交至服务器！站长将在第一时间排查维护。",
+            }, 201)
+
         if path == "/api/admin/codes":
             token = (self.headers.get("X-Admin-Secret") or str(body.get("secret") or "")).strip()
             if not hmac.compare_digest(token, ADMIN_SECRET):
@@ -1566,9 +1717,139 @@ def main():
     ap.add_argument("--count", type=int, default=1, help="配合 --mint-code 批量生成张数")
     ap.add_argument("--list-orders", action="store_true", help="查看最近订单（含待核对收款订单）")
     ap.add_argument("--approve-order", default="", help="手动确认收款订单并给对应账号到账")
+    # 公告管理
+    ap.add_argument("--list-notices", action="store_true", help="查看当前有效站点公告")
+    ap.add_argument("--add-notice", default="", help="发布新公告标题（配合 --notice-body 与 --notice-level）")
+    ap.add_argument("--notice-body", default="", help="公告正文内容")
+    ap.add_argument("--notice-level", default="info", choices=["info", "ok", "warn"], help="公告级别")
+    ap.add_argument("--del-notice", type=int, default=0, help="下线指定 ID 的公告")
+    # 站长联系方式管理
+    ap.add_argument("--set-contact", action="store_true", help="更新站长联系方式（配合 --email/--wechat/--qq/--qq-group/--hours/--contact-note）")
+    ap.add_argument("--email", default=None, help="站长邮箱")
+    ap.add_argument("--wechat", default=None, help="站长微信号")
+    ap.add_argument("--qq", default=None, help="站长 QQ")
+    ap.add_argument("--qq-group", default=None, help="交流 QQ 群")
+    ap.add_argument("--hours", default=None, help="核销/服务时间")
+    ap.add_argument("--contact-note", default=None, help="联系说明文字")
+    # 充值页推广位管理
+    ap.add_argument("--set-promo", type=int, default=0, help="编辑充值页推广位槽位编号（1 或 2）")
+    ap.add_argument("--promo-title", default=None, help="推广位标题")
+    ap.add_argument("--promo-desc", default=None, help="推广位简介")
+    ap.add_argument("--promo-badge", default=None, help="推广位角标（如 推荐/赞助）")
+    ap.add_argument("--promo-cta", default=None, help="按钮文字")
+    ap.add_argument("--promo-url", default=None, help="跳转外链 URL（留空则点击弹出联系站长）")
+    ap.add_argument("--promo-enabled", type=int, default=None, choices=[0, 1], help="1 启用 / 0 隐藏")
+    # 故障工单管理
+    ap.add_argument("--list-reports", action="store_true", help="查看用户提交的故障上报工单")
+    ap.add_argument("--resolve-report", type=int, default=0, help="将指定编号的故障工单标记为已处理")
     args = ap.parse_args()
 
     init_app_db()
+
+    if args.list_reports:
+        conn = open_app_db()
+        rows = conn.execute(
+            "SELECT id, username, category, job_id, user_contact, detail, status, created_at "
+            "FROM issue_reports ORDER BY id DESC LIMIT 30"
+        ).fetchall()
+        conn.close()
+        if not rows:
+            print("当前暂无故障上报工单。")
+            return
+        for r in rows:
+            print(f"#{r['id']} [{r['status']}] [{r['category']}] 用户:{r['username']} 单号:{r['job_id'] or '-'} 联系:{r['user_contact'] or '-'} ({r['created_at']})\n    {r['detail']}")
+        return
+
+    if args.resolve_report > 0:
+        conn = open_app_db()
+        conn.execute("UPDATE issue_reports SET status='resolved' WHERE id=?", (args.resolve_report,))
+        conn.commit()
+        conn.close()
+        print(f"✅ 故障工单 #{args.resolve_report} 已标记为 resolved")
+        return
+
+    if args.list_notices:
+        conn = open_app_db()
+        rows = conn.execute("SELECT id, level, title, content, active, created_at FROM announcements ORDER BY id DESC LIMIT 20").fetchall()
+        conn.close()
+        for r in rows:
+            st = "展示中" if r["active"] else "已下线"
+            print(f"#{r['id']} [{st}][{r['level']}] {r['title']} ({r['created_at']})\n    {r['content']}")
+        return
+
+    if args.add_notice:
+        conn = open_app_db()
+        cur = conn.execute(
+            "INSERT INTO announcements (title, content, level, pinned, active, created_at) VALUES (?, ?, ?, 1, 1, ?)",
+            (args.add_notice.strip(), (args.notice_body or args.add_notice).strip(), args.notice_level, now_iso()),
+        )
+        nid = cur.lastrowid
+        conn.commit()
+        conn.close()
+        print(f"✅ 公告 #{nid} 已发布：{args.add_notice.strip()}")
+        return
+
+    if args.del_notice > 0:
+        conn = open_app_db()
+        conn.execute("UPDATE announcements SET active=0 WHERE id=?", (args.del_notice,))
+        conn.commit()
+        conn.close()
+        print(f"✅ 公告 #{args.del_notice} 已下线")
+        return
+
+    if args.set_contact:
+        conn = open_app_db()
+        row = conn.execute("SELECT value_json FROM site_config WHERE key='contact'").fetchone()
+        data = json.loads(row["value_json"]) if row else {}
+        mapping = {
+            "email": args.email,
+            "wechat": args.wechat,
+            "qq": args.qq,
+            "qq_group": args.qq_group,
+            "hours": args.hours,
+            "note": args.contact_note,
+        }
+        for k, v in mapping.items():
+            if v is not None:
+                data[k] = v.strip()
+        conn.execute(
+            "INSERT OR REPLACE INTO site_config (key, value_json, updated_at) VALUES ('contact', ?, ?)",
+            (json.dumps(data, ensure_ascii=False), now_iso()),
+        )
+        conn.commit()
+        conn.close()
+        print("✅ 站长联系方式已更新：", json.dumps(data, ensure_ascii=False))
+        return
+
+    if args.set_promo > 0:
+        conn = open_app_db()
+        row = conn.execute("SELECT value_json FROM site_config WHERE key='promos'").fetchone()
+        promos = json.loads(row["value_json"]) if row else []
+        target = next((p for p in promos if int(p.get("slot", 0)) == args.set_promo), None)
+        if not target:
+            target = {"slot": args.set_promo, "enabled": True, "badge": "合作推广", "title": "", "desc": "", "cta": "了解详情", "url": ""}
+            promos.append(target)
+        if args.promo_title is not None:
+            target["title"] = args.promo_title.strip()
+        if args.promo_desc is not None:
+            target["desc"] = args.promo_desc.strip()
+        if args.promo_badge is not None:
+            target["badge"] = args.promo_badge.strip()
+        if args.promo_cta is not None:
+            target["cta"] = args.promo_cta.strip()
+        if args.promo_url is not None:
+            target["url"] = args.promo_url.strip()
+        if args.promo_enabled is not None:
+            target["enabled"] = bool(args.promo_enabled)
+        promos.sort(key=lambda x: int(x.get("slot", 0)))
+        conn.execute(
+            "INSERT OR REPLACE INTO site_config (key, value_json, updated_at) VALUES ('promos', ?, ?)",
+            (json.dumps(promos, ensure_ascii=False), now_iso()),
+        )
+        conn.commit()
+        conn.close()
+        print(f"✅ 充值页推广位 #{args.set_promo} 已更新：", json.dumps(target, ensure_ascii=False))
+        return
 
     if args.list_orders:
         conn = open_app_db()
