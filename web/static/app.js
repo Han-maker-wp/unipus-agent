@@ -4,7 +4,70 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  // ---------------- 1. 无障碍交互后校验同步（遵循 Modern Web Guidance） ----------------
+  // ---------------- 0. Google 风格明暗主题切换（遵循 Modern Web Guidance 二态回退系统逻辑） ----------------
+  const schemeMeta = document.querySelector('meta[name="color-scheme"]');
+  const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
+
+  const getSystemScheme = () => (darkMQ.matches ? 'dark' : 'light');
+  const getStoredScheme = () => {
+    try {
+      const v = localStorage.getItem('color-scheme');
+      return v === 'light' || v === 'dark' ? v : null;
+    } catch { return null; }
+  };
+  const applySchemeMeta = (val) => {
+    if (schemeMeta) schemeMeta.content = val || 'light dark';
+  };
+
+  $('btn-theme-toggle').addEventListener('click', () => {
+    const rendered = getStoredScheme() || getSystemScheme();
+    const target = rendered === 'dark' ? 'light' : 'dark';
+    try {
+      if (target === getSystemScheme()) {
+        localStorage.removeItem('color-scheme');
+        applySchemeMeta('light dark');
+      } else {
+        localStorage.setItem('color-scheme', target);
+        applySchemeMeta(target);
+      }
+    } catch {
+      applySchemeMeta(target);
+    }
+  });
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'color-scheme') applySchemeMeta(e.newValue || 'light dark');
+  });
+
+  // ---------------- 1. 单元区间选择器（Unit 1 ~ Unit 16） ----------------
+  const uStart = $('unit-start');
+  const uEnd = $('unit-end');
+  const uCountLabel = $('unit-count-label');
+
+  for (let i = 1; i <= 16; i++) {
+    uStart.add(new Option(`Unit ${i}`, String(i)));
+    uEnd.add(new Option(`Unit ${i}`, String(i)));
+  }
+  uStart.value = '1';
+  uEnd.value = '1';
+
+  const syncUnitRange = (changed) => {
+    let a = Number(uStart.value);
+    let b = Number(uEnd.value);
+    if (changed === 'start' && b < a) {
+      uEnd.value = String(a);
+      b = a;
+    } else if (changed === 'end' && a > b) {
+      uStart.value = String(b);
+      a = b;
+    }
+    const cnt = b - a + 1;
+    uCountLabel.textContent = `（共 ${cnt} 个单元）`;
+  };
+  uStart.addEventListener('change', () => syncUnitRange('start'));
+  uEnd.addEventListener('change', () => syncUnitRange('end'));
+
+  // ---------------- 2. 无障碍交互后校验同步 ----------------
   const announcer = document.createElement('div');
   announcer.setAttribute('aria-live', 'polite');
   announcer.className = 'visually-hidden';
@@ -65,7 +128,7 @@
     syncFieldState(e.target, false);
   }, true);
 
-  // ---------------- 2. 原生 Dialog + Light-Dismiss 回退 ----------------
+  // ---------------- 3. 原生 Dialog + Light-Dismiss 回退 ----------------
   const detailDialog = $('detail-dialog');
   const dialogTitle = $('dialog-title');
   const dialogBody = $('dialog-body');
@@ -85,7 +148,7 @@
     detailDialog.showModal();
   };
 
-  // ---------------- 3. 顶部 Tab 切换 ----------------
+  // ---------------- 4. 顶部 Tab 切换 ----------------
   const tabs = [...document.querySelectorAll('.nav-tab')];
   const panels = { run: $('panel-run'), kb: $('panel-kb'), billing: $('panel-billing') };
 
@@ -103,7 +166,7 @@
   tabs.forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
   $('btn-open-recharge-inline').addEventListener('click', () => switchTab('billing'));
 
-  // ---------------- 4. 密码显示切换 ----------------
+  // ---------------- 5. 密码显示切换 ----------------
   const pwInput = $('password');
   const pwToggle = $('toggle-password');
   pwToggle.addEventListener('click', () => {
@@ -114,7 +177,7 @@
     pwToggle.textContent = showing ? '显示' : '隐藏';
   });
 
-  // ---------------- 5. 状态映射与通用反馈 ----------------
+  // ---------------- 6. 状态映射与通用反馈 ----------------
   const STATUS_MAP = {
     queued: '排队中',
     running: '执行中',
@@ -125,7 +188,7 @@
     paid: '已到账',
     pending: '待支付',
   };
-  const MODE_MAP = { preview: '预演审核', fill: '只填不交', auto_submit: '高置信提交' };
+  const MODE_MAP = { preview: '审核单预演', fill: '自动回填', auto_submit: '自动提交' };
 
   const showBanner = (el, msg, kind = 'info') => {
     el.hidden = false;
@@ -133,18 +196,17 @@
     el.textContent = msg;
   };
 
-  // ---------------- 6. 初始化：健康状态、58 本书目录、套餐列表 ----------------
+  // ---------------- 7. 初始化：健康状态（隐藏内存）、58 本书目录、2 档套餐 ----------------
   async function loadHealth() {
     try {
       const r = await fetch('./api/health');
       const d = await r.json();
       if (d.ok) {
-        const memPart = d.mem_avail_mb ? ` · 可用内存 ${d.mem_avail_mb} MB` : '';
-        const qPart = d.running_jobs ? ' · 执行中 1' : (d.queue_depth ? ` · 排队 ${d.queue_depth}` : '');
-        $('health-summary').textContent = `${d.kb_books} 本书 · ${d.kb_chunks.toLocaleString()} 块${memPart}${qPart}`;
+        const qPart = d.running_jobs ? ' · 任务执行中' : (d.queue_depth ? ` · 排队 ${d.queue_depth}` : '');
+        $('health-summary').textContent = `${d.kb_books} 本书 · ${d.kb_chunks.toLocaleString()} 块${qPart}`;
       }
     } catch {
-      $('health-summary').textContent = '引擎离线';
+      $('health-summary').textContent = '题库离线';
     }
   }
 
@@ -153,8 +215,9 @@
       const r = await fetch('./api/kb/books');
       const d = await r.json();
       if (!d.ok) return;
-      const dl = $('kb-books-datalist');
-      dl.innerHTML = d.books.map((b) => `<option value="${esc(b.book)}">${esc(b.series)} (${b.chunks} 块)</option>`).join('');
+      $('kb-books-datalist').innerHTML = d.books
+        .map((b) => `<option value="${esc(b.book)}">${esc(b.series)} (${b.chunks} 块)</option>`)
+        .join('');
     } catch {}
   }
 
@@ -166,15 +229,40 @@
       $('plan-grid').innerHTML = d.plans.map((p) => `
         <div class="plan-card ${p.recommended ? 'is-rec' : ''}">
           <div class="plan-name">${esc(p.name)}</div>
-          <div class="plan-price">${esc(p.price_label)}</div>
-          <div class="plan-unit">${esc(p.credits)} 单元 · ${esc(p.unit_price)}</div>
+          <div class="plan-price" id="price-${esc(p.id)}">${esc(p.price_label)}</div>
+          <div class="plan-unit">${esc(p.unit_price)}</div>
           <div class="plan-desc">${esc(p.desc)}</div>
+          ${p.allow_qty ? `
+            <div class="plan-qty-row">
+              <label for="qty-${esc(p.id)}">购买数量</label>
+              <select id="qty-${esc(p.id)}" data-plan="${esc(p.id)}" data-fen="${p.amount_fen}">
+                <option value="1">1 单元（¥0.20）</option>
+                <option value="2">2 单元（¥0.40）</option>
+                <option value="3">3 单元（¥0.60）</option>
+                <option value="5">5 单元（¥1.00）</option>
+              </select>
+            </div>
+          ` : ''}
           <button type="button" class="btn-tonal btn-order-plan" data-plan="${esc(p.id)}">购买 ${esc(p.price_label)}</button>
         </div>
       `).join('');
 
+      document.querySelectorAll('.plan-qty-row select').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          const total = ((Number(sel.dataset.fen) * Number(sel.value)) / 100).toFixed(2);
+          const pid = sel.dataset.plan;
+          $(`price-${pid}`).textContent = `¥${total}`;
+          const btn = document.querySelector(`.btn-order-plan[data-plan="${pid}"]`);
+          if (btn) btn.textContent = `购买 ¥${total}`;
+        });
+      });
+
       document.querySelectorAll('.btn-order-plan').forEach((btn) => {
-        btn.addEventListener('click', () => createOrder(btn.dataset.plan));
+        btn.addEventListener('click', () => {
+          const pid = btn.dataset.plan;
+          const qtySel = $(`qty-${pid}`);
+          createOrder(pid, qtySel ? Number(qtySel.value) : 1);
+        });
       });
 
       $('channel-list').innerHTML = d.channels.map((ch) => `
@@ -189,7 +277,7 @@
     } catch {}
   }
 
-  // ---------------- 7. 额度查询、卡密兑换、订单创建 ----------------
+  // ---------------- 8. 额度查询、卡密兑换、订单创建 ----------------
   async function refreshBalance(account) {
     const acct = (account || $('account').value || $('billing-account').value || '').trim();
     if (!acct) return;
@@ -234,7 +322,7 @@
 
   $('btn-billing-query').addEventListener('click', () => refreshBalance($('billing-account').value.trim()));
 
-  async function createOrder(planId) {
+  async function createOrder(planId, quantity = 1) {
     const acct = ($('billing-account').value || $('account').value || '').trim();
     if (!acct) {
       $('billing-account').focus();
@@ -245,7 +333,7 @@
       const r = await fetch('./api/billing/order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account: acct, plan_id: planId, channel: 'alipay' }),
+        body: JSON.stringify({ account: acct, plan_id: planId, quantity, channel: 'alipay' }),
       });
       const d = await r.json();
       if (!d.ok) {
@@ -255,12 +343,12 @@
       refreshBalance(acct);
       openModal('充值订单已创建（网关预留）', `
         <p><strong>订单号：</strong>${esc(d.order_no)}</p>
-        <p><strong>套餐：</strong>${esc(d.plan.name)}（${esc(d.plan.credits)} 单元 · ${esc(d.plan.price_label)}）</p>
+        <p><strong>套餐：</strong>${esc(d.plan.name)}（+${esc(d.plan.credits)} 单元 · ${esc(d.plan.price_label)}）</p>
         <p style="color: var(--text-muted); margin-top: 10px;">${esc(d.message)}</p>
         <div class="review-card" style="margin-top: 14px;">
-          <div class="review-head"><span>测试体验提示</span><span>即时可用</span></div>
+          <div class="review-head"><span>卡密体验提示</span><span>即时可用</span></div>
           <p style="margin: 0; font-size: var(--text-sm); color: var(--text-muted);">
-            你可以在下方卡密框输入体验卡密 <code>VIVO-DEMO-2026</code> 立即验证加额闭环；正式收款只需在服务端环境变量填入支付宝/微信/易支付密钥即可自动回调到账。
+            你可以在下方卡密框输入测试卡密 <code>VIVO-DEMO-2026</code> 验证即时加额闭环；正式接入支付宝/微信/易支付后此处将直接展示收款码。
           </p>
         </div>
       `);
@@ -301,7 +389,7 @@
     }
   });
 
-  // ---------------- 8. 探测账号课程 ----------------
+  // ---------------- 9. 探测账号课程 ----------------
   $('btn-probe-courses').addEventListener('click', async () => {
     const account = $('account').value.trim();
     const password = $('password').value;
@@ -312,7 +400,7 @@
     const btn = $('btn-probe-courses');
     btn.disabled = true;
     btn.textContent = '拉取中...';
-    showBanner($('form-feedback'), '正在启动临时无头浏览器登录并扫描你的 U校园课程（约 10 秒）...', 'info');
+    showBanner($('form-feedback'), '正在启动临时无头浏览器登录并扫描你的 U校园课程（约 15 秒）...', 'info');
     try {
       const r = await fetch('./api/courses/probe', {
         method: 'POST',
@@ -334,7 +422,7 @@
       listEl.innerHTML = d.courses.map((c) => `
         <button type="button" class="probe-item" data-title="${esc(c.title)}" data-book="${esc(c.suggested_book)}">
           <span>${esc(c.title)}${c.expired ? '（已过期）' : ''}</span>
-          <span style="color: var(--accent);">选用</span>
+          <span class="probe-item-action">选用</span>
         </button>
       `).join('');
       listEl.querySelectorAll('.probe-item').forEach((item) => {
@@ -354,7 +442,7 @@
     }
   });
 
-  // ---------------- 9. 提交自动任务与实时 SSE 监听 ----------------
+  // ---------------- 10. 提交自动任务与实时 SSE 监听 ----------------
   let activeEventSource = null;
   let activeJobId = null;
 
@@ -430,15 +518,20 @@
       return;
     }
     const fd = new FormData(form);
+    const a = Number(uStart.value);
+    const b = Number(uEnd.value);
+    const unitSpec = a === b ? String(a) : `${a}-${b}`;
+
     const payload = {
       account: fd.get('account'),
       password: fd.get('password'),
       course_name: fd.get('course_name'),
       book_query: fd.get('book_query'),
-      unit_spec: fd.get('unit_spec'),
+      unit_spec: unitSpec,
       mode: fd.get('mode'),
+      unit_stay_min: Number(fd.get('unit_stay_min') ?? 10),
       stay_min: Number(fd.get('stay_min') || 0),
-      task_limit: Number(fd.get('task_limit') || 0),
+      required_only: $('required-only').checked,
       include_done: $('include-done').checked,
     };
 
@@ -454,9 +547,7 @@
       const d = await r.json();
       if (!d.ok) {
         showBanner($('form-feedback'), d.error || '提交任务失败', 'err');
-        if (d.need_recharge) {
-          $('billing-account').value = payload.account;
-        }
+        if (d.need_recharge) $('billing-account').value = payload.account;
         return;
       }
       showBanner($('form-feedback'), `任务已入队（${d.job.id}），剩余额度 ${d.remaining_credits} 单元，正在实时监听进度...`, 'ok');
@@ -468,11 +559,11 @@
       showBanner($('form-feedback'), '网络异常：' + err.message, 'err');
     } finally {
       btn.disabled = false;
-      btn.textContent = '提交任务到手机服务器';
+      btn.textContent = '提交任务开始执行';
     }
   });
 
-  // ---------------- 10. 任务列表与审核单弹窗 ----------------
+  // ---------------- 11. 任务列表与审核单弹窗 ----------------
   async function loadJobs() {
     try {
       const r = await fetch('./api/jobs');
@@ -539,7 +630,7 @@
 
   $('btn-refresh-jobs').addEventListener('click', () => { loadJobs(); loadHealth(); });
 
-  // ---------------- 11. 知识库毫秒秒查 ----------------
+  // ---------------- 12. 知识库毫秒秒查 ----------------
   $('kb-search-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const q = $('kb-q').value.trim();

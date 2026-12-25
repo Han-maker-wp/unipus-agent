@@ -3,6 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('color-scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
   <title>Unipus Studio · U校园智能助学控制台</title>
   <link rel="stylesheet" href="./app.css">
 </head>
@@ -25,8 +34,20 @@
         <button type="button" class="nav-tab" role="tab" id="tab-billing" aria-selected="false" aria-controls="panel-billing" data-tab="billing">额度与充值</button>
       </nav>
 
-      <div class="bar-meta" id="health-summary" aria-live="polite">
-        正在连接引擎...
+      <div class="bar-right">
+        <div class="bar-meta" id="health-summary" aria-live="polite">
+          正在连接题库...
+        </div>
+        <button type="button" class="theme-toggle" id="btn-theme-toggle" aria-label="切换深色或浅色主题" title="切换深色 / 浅色外观">
+          <svg class="theme-icon icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          <svg class="theme-icon icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+          </svg>
+          <span class="theme-label-dark">深色</span>
+          <span class="theme-label-light">浅色</span>
+        </button>
       </div>
     </div>
   </header>
@@ -38,14 +59,14 @@
         <!-- 左侧：任务配置表单 -->
         <div class="surface-block">
           <h1 class="page-title">创建自动作答任务</h1>
-          <p class="section-desc">账号密码仅保存在服务器内存中用于本次登录，登录完成后立刻擦除，绝不落盘存储。</p>
+          <p class="section-desc">密码仅在内存中用于本次登录并在完成后立即擦除，绝不落盘存储；默认仅处理老师设定的必修任务。</p>
 
           <form id="job-form" action="./api/jobs" method="POST" aria-labelledby="job-form-heading" novalidate>
             <h2 id="job-form-heading" class="visually-hidden">任务参数表单</h2>
 
             <div class="field">
               <label for="account">U校园账号（手机号或邮箱） <span class="req" aria-hidden="true">*</span></label>
-              <span id="account-hint" class="hint">首次使用自动赠送 3 单元免费体验额度，输入后可点击查询剩余额度。</span>
+              <span id="account-hint" class="hint">首次使用赠送 3 单元体验额度，输入账号后可查询余额。</span>
               <div class="input-with-action">
                 <input
                   type="text"
@@ -69,7 +90,7 @@
 
             <div class="field">
               <label for="password">U校园登录密码 <span class="req" aria-hidden="true">*</span></label>
-              <span id="password-hint" class="hint">仅内存态用于本次无头浏览器登录，可粘贴输入。</span>
+              <span id="password-hint" class="hint">仅内存态用于本次无头浏览器登录，支持粘贴。</span>
               <div class="password-wrap">
                 <input
                   type="password"
@@ -97,7 +118,7 @@
             </div>
 
             <div class="balance-strip" id="balance-strip" hidden>
-              <span id="balance-text">当前剩余额度：0 单元</span>
+              <span id="balance-text"></span>
               <button type="button" class="link-btn" id="btn-open-recharge-inline">去充值或兑换卡密</button>
             </div>
 
@@ -105,7 +126,7 @@
 
             <div class="field">
               <label for="course-name">目标课程名称（可留空自动识别）</label>
-              <span id="course-hint" class="hint">留空将自动打开账号下第一门未过期课程；也可点击右侧按钮先拉取课程列表。</span>
+              <span id="course-hint" class="hint">点击右侧「拉取课程」即可列出账号下全部教材并一键匹配知识库。</span>
               <div class="input-with-action">
                 <input
                   type="text"
@@ -114,7 +135,7 @@
                   autocorrect="off"
                   autocapitalize="none"
                   spellcheck="false"
-                  placeholder="留空自动选择，或输入如：新编大学英语 综合教程3"
+                  placeholder="留空自动选第一门有效课，或点击右侧拉取"
                   aria-describedby="course-hint"
                 >
                 <button type="button" class="btn-tonal" id="btn-probe-courses">拉取课程</button>
@@ -122,80 +143,80 @@
               <div id="probe-list" class="probe-list" hidden></div>
             </div>
 
-            <div class="field-row">
-              <div class="field">
-                <label for="book-query">匹配知识库教材（可留空自动匹配）</label>
-                <input
-                  type="text"
-                  id="book-query"
-                  name="book_query"
-                  list="kb-books-datalist"
-                  autocorrect="off"
-                  autocapitalize="none"
-                  spellcheck="false"
-                  placeholder="自动匹配，或输入关键词筛选 58 本书"
-                >
-                <datalist id="kb-books-datalist"></datalist>
-              </div>
-
-              <div class="field">
-                <label for="unit-spec">目标单元 <span class="req" aria-hidden="true">*</span></label>
-                <input
-                  type="text"
-                  id="unit-spec"
-                  name="unit_spec"
-                  required
-                  pattern="^\s*\d{1,2}(\s*[-,，]\s*\d{1,2})*\s*$"
-                  value="1"
-                  inputmode="text"
-                  placeholder="如 1 或 1-3 或 2,4"
-                  data-error="unit-error"
-                >
-                <div id="unit-error" class="error-msg">请输入合法单元格式，例如 1、1-3 或 2,4。</div>
-              </div>
+            <div class="field">
+              <label for="book-query">匹配知识库教材（留空自动匹配）</label>
+              <input
+                type="text"
+                id="book-query"
+                name="book_query"
+                list="kb-books-datalist"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="自动匹配，或输入关键词从 58 本书中指定"
+              >
+              <datalist id="kb-books-datalist"></datalist>
             </div>
 
+            <fieldset class="range-fieldset">
+              <legend>目标单元区间 <span class="req" aria-hidden="true">*</span> <span id="unit-count-label" class="range-summary tabular-nums">（共 1 个单元）</span></legend>
+              <div class="unit-range-row">
+                <div class="unit-select-wrap">
+                  <label for="unit-start" class="visually-hidden">起始单元</label>
+                  <select id="unit-start" name="unit_start"></select>
+                </div>
+                <span class="range-sep" aria-hidden="true">至</span>
+                <div class="unit-select-wrap">
+                  <label for="unit-end" class="visually-hidden">结束单元</label>
+                  <select id="unit-end" name="unit_end"></select>
+                </div>
+              </div>
+            </fieldset>
+
             <fieldset class="mode-fieldset">
-              <legend>执行安全模式</legend>
-              <div class="segmented-group">
+              <legend>执行模式</legend>
+              <div class="segmented-group segmented-two">
+                <label class="seg-option">
+                  <input type="radio" name="mode" value="auto_submit" checked>
+                  <span class="seg-title">高置信自动作答并提交（推荐）</span>
+                  <span class="seg-sub">仅对题库高置信且题数完全对齐的必修题自动填入并提交到 U校园云端；低置信或主观口语题自动跳过并记入审核单</span>
+                </label>
                 <label class="seg-option">
                   <input type="radio" name="mode" value="preview">
-                  <span class="seg-title">仅预演审核（免费）</span>
-                  <span class="seg-sub">只提取题目并匹配答案生成审核单，不修改页面</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="mode" value="fill" checked>
-                  <span class="seg-title">自动回填（只填不交）</span>
-                  <span class="seg-sub">按拟人节奏回填并回读校验，由你核对后手动提交</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="mode" value="auto_submit">
-                  <span class="seg-title">高置信自动提交</span>
-                  <span class="seg-sub">仅对 HIGH 且 100% 对齐的客观题提交，低置信自动跳过</span>
+                  <span class="seg-title">仅生成答案审核单（免费）</span>
+                  <span class="seg-sub">不向 U校园提交、不修改任何分数，仅扫描必修题并将匹配答案汇总到右侧审核单供自行核对</span>
                 </label>
               </div>
             </fieldset>
 
             <div class="field-row">
               <div class="field">
-                <label for="stay-min">单节停留时长（分钟）</label>
-                <input type="number" id="stay-min" name="stay_min" min="0" max="20" step="0.5" value="0">
+                <label for="unit-stay-min">单元学习停留时间（分钟）</label>
+                <span id="unit-stay-hint" class="hint">默认 10 分钟，答完本单元后自动心跳保活补足剩余时长。</span>
+                <input type="number" id="unit-stay-min" name="unit_stay_min" min="0" max="60" step="1" value="10" aria-describedby="unit-stay-hint">
               </div>
               <div class="field">
-                <label for="task-limit">最多处理任务数（0 为不限）</label>
-                <input type="number" id="task-limit" name="task_limit" min="0" max="50" step="1" value="0">
+                <label for="stay-min">单节额外停留时间（分钟）</label>
+                <span id="stay-hint" class="hint">默认 0（不停留），最高可设 10 分钟。</span>
+                <input type="number" id="stay-min" name="stay_min" min="0" max="10" step="0.5" value="0" aria-describedby="stay-hint">
               </div>
             </div>
 
-            <div class="checkbox-row">
-              <input type="checkbox" id="include-done" name="include_done">
-              <label for="include-done">包含已完成任务（适合复测已通关课程，不会改分）</label>
+            <div class="checkbox-stack">
+              <div class="checkbox-row">
+                <input type="checkbox" id="required-only" name="required_only" checked>
+                <label for="required-only">仅做老师设定的「必修」任务（自动跳过选修、已锁定及口语讨论题）</label>
+              </div>
+              <div class="checkbox-row">
+                <input type="checkbox" id="include-done" name="include_done">
+                <label for="include-done">包含已完成任务（适合用预演模式复核已通关单元）</label>
+              </div>
             </div>
 
             <div id="form-feedback" class="feedback-banner" role="status" aria-live="polite" hidden></div>
 
             <div class="form-actions">
-              <button type="submit" class="btn-primary" id="btn-submit-job">提交任务到手机服务器</button>
+              <button type="submit" class="btn-primary" id="btn-submit-job">提交任务开始执行</button>
             </div>
           </form>
         </div>
@@ -253,7 +274,7 @@
     <section id="panel-kb" role="tabpanel" aria-labelledby="tab-kb" class="panel" hidden>
       <div class="surface-block kb-container">
         <h1 class="page-title">本地知识库毫秒级检索</h1>
-        <p class="section-desc">直接检索手机服务器上的本地 SQLite FTS5 索引（覆盖 58 本外研社常用教材，免费无限次查询）。</p>
+        <p class="section-desc">直接检索本地 SQLite FTS5 题库索引，覆盖 58 本外研社常用教材，免费无限次查询。</p>
 
         <search>
           <form id="kb-search-form" action="./api/kb/search" method="GET" class="kb-search-grid" aria-labelledby="kb-search-heading">
@@ -290,12 +311,12 @@
       </div>
     </section>
 
-    <!-- ==================== 面板 3：额度与充值中心（预留支付渠道） ==================== -->
+    <!-- ==================== 面板 3：额度与充值中心 ==================== -->
     <section id="panel-billing" role="tabpanel" aria-labelledby="tab-billing" class="panel" hidden>
       <div class="billing-layout">
         <div class="surface-block">
-          <h1 class="page-title">额度套餐与充值渠道</h1>
-          <p class="section-desc">预演模式永久免费；自动回填与提交按执行单元数扣除额度，遇到登录验证码或异常自动退回。</p>
+          <h1 class="page-title">简洁透明计费与充值</h1>
+          <p class="section-desc">预演审核单永久免费；自动作答仅在真正执行单元时扣额度，遇到验证码或登录异常自动全额退回。</p>
 
           <div class="field" style="max-width: 440px;">
             <label for="billing-account">充值目标 U校园账号 <span class="req" aria-hidden="true">*</span></label>
@@ -318,8 +339,8 @@
             <span id="billing-balance-val"></span>
           </div>
 
-          <h2 class="section-title" style="margin-top: 24px;">选择充值套餐</h2>
-          <div class="plan-grid" id="plan-grid"></div>
+          <h2 class="section-title" style="margin-top: 24px;">两种计费方案</h2>
+          <div class="plan-grid plan-grid-two" id="plan-grid"></div>
 
           <h2 class="section-title" style="margin-top: 28px;">卡密即时兑换</h2>
           <form id="redeem-form" action="./api/billing/redeem" method="POST" class="redeem-row" aria-labelledby="redeem-heading" novalidate>
@@ -348,7 +369,7 @@
 
         <div class="surface-block">
           <h2 class="section-title">支付渠道接入状态</h2>
-          <p class="section-desc">后端已完整建好订单表与 HMAC-SHA256 签名异步回调接口，后续配置商户密钥即可无缝开通在线收款。</p>
+          <p class="section-desc">订单流水与 HMAC-SHA256 签名异步回调接口已就绪，后续接入商户参数即可开启在线扫码到账。</p>
           <ul class="channel-list" id="channel-list"></ul>
 
           <div class="divider"></div>

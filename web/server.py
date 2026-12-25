@@ -55,32 +55,25 @@ CHROME_PATH = os.environ.get("UNIPUS_CHROME_PATH", "")
 
 PLANS = [
     {
-        "id": "starter_3",
-        "name": "轻享体验包",
-        "credits": 3,
-        "amount_fen": 290,
-        "price_label": "¥2.90",
-        "unit_price": "约 ¥0.97 / 单元",
-        "desc": "适合单次补作业或临时冲刺 3 个单元",
+        "id": "unit_1",
+        "name": "按单元计费",
+        "credits": 1,
+        "amount_fen": 20,
+        "price_label": "¥0.20",
+        "unit_price": "¥0.20 / 单元",
+        "desc": "用几个单元买几个，随用随充不浪费",
+        "allow_qty": True,
     },
     {
-        "id": "semester_16",
-        "name": "学期畅享包",
-        "credits": 16,
-        "amount_fen": 990,
-        "price_label": "¥9.90",
-        "unit_price": "约 ¥0.62 / 单元",
-        "desc": "覆盖整学期 2 门课程共 16 个单元（主推）",
+        "id": "book_1",
+        "name": "整本教材包",
+        "credits": 8,
+        "amount_fen": 99,
+        "price_label": "¥0.99",
+        "unit_price": "含 8 单元 · 约 ¥0.12 / 单元",
+        "desc": "覆盖整本教材全部 6–8 个必修单元，一步到位",
         "recommended": True,
-    },
-    {
-        "id": "year_40",
-        "name": "学年全能包",
-        "credits": 40,
-        "amount_fen": 1990,
-        "price_label": "¥19.90",
-        "unit_price": "约 ¥0.50 / 单元",
-        "desc": "适合多门教材或与室友共享额度",
+        "allow_qty": False,
     },
 ]
 
@@ -167,8 +160,10 @@ def init_app_db():
             course_name TEXT NOT NULL DEFAULT '',
             book_query TEXT NOT NULL DEFAULT '',
             unit_spec TEXT NOT NULL DEFAULT '1',
-            mode TEXT NOT NULL DEFAULT 'fill',
+            mode TEXT NOT NULL DEFAULT 'auto_submit',
             stay_min REAL NOT NULL DEFAULT 0.0,
+            unit_stay_min REAL NOT NULL DEFAULT 10.0,
+            required_only INTEGER NOT NULL DEFAULT 1,
             include_done INTEGER NOT NULL DEFAULT 0,
             task_limit INTEGER NOT NULL DEFAULT 0,
             credit_cost INTEGER NOT NULL DEFAULT 1,
@@ -192,6 +187,12 @@ def init_app_db():
         CREATE INDEX IF NOT EXISTS idx_job_logs_jid ON job_logs(job_id, id);
         CREATE INDEX IF NOT EXISTS idx_jobs_acct ON jobs(account_hash, created_at DESC);
     """)
+    # 兼容旧库平滑迁移新列
+    existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+    if "unit_stay_min" not in existing_cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN unit_stay_min REAL NOT NULL DEFAULT 10.0")
+    if "required_only" not in existing_cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN required_only INTEGER NOT NULL DEFAULT 1")
     # 重启恢复：把上次异常中断的 running 任务标记为 failed 并退回额度
     stale = conn.execute("SELECT id, account_hash, credit_cost FROM jobs WHERE status='running'").fetchall()
     for row in stale:
@@ -450,10 +451,12 @@ def run_job_execution(job_id: str):
 
     username, password = creds
     units = parse_units(job["unit_spec"])
-    mode = job["mode"]  # preview | fill | auto_submit
+    mode = job["mode"]  # preview | auto_submit | fill
     do_fill = mode in ("fill", "auto_submit")
     auto_submit = mode == "auto_submit"
-    stay_min = float(job["stay_min"] or 0.0)
+    stay_min = max(0.0, min(10.0, float(job["stay_min"] or 0.0)))
+    unit_stay_min = max(0.0, min(60.0, float(job.get("unit_stay_min") if job.get("unit_stay_min") is not None else 10.0)))
+    required_only = bool(job.get("required_only", 1))
     include_done = bool(job["include_done"])
     task_limit = int(job["task_limit"] or 0)
 
@@ -463,7 +466,10 @@ def run_job_execution(job_id: str):
         started_at=now_iso(),
         current_step="正在拉起独立无头 Chromium 沙箱...",
     )
-    append_log(job_id, f"启动任务：模式={mode} · 目标单元={units} · 停留={stay_min}min")
+    append_log(
+        job_id,
+        f"启动任务：模式={mode} · 目标单元={units} · 仅必修={required_only} · 单元停留={unit_stay_min}min · 单节停留={stay_min}min",
+    )
 
     proc = drive = prof = None
     refund_needed = False
@@ -539,8 +545,9 @@ def run_job_execution(job_id: str):
 
         rag_conn = kb_rag.open_db()
         try:
-            # 统计所有待处理任务
+            # 按单元扫描所有可执行任务
             all_queue = []
+            unit_task_counts = {}
             for u in units:
                 if job_id in _CANCEL_FLAGS:
                     break
@@ -555,13 +562,17 @@ def run_job_execution(job_id: str):
                 sections = raw_data.get("sections", []) if isinstance(raw_data, dict) else raw_data
                 seen_title = {}
                 u_cnt = 0
+                raw_cnt = 0
+                opt_skipped = 0
                 for sec in sections:
                     sec_name = sec.get("section", "")
                     for t in sec.get("tasks", []):
+                        raw_cnt += 1
                         title = (t.get("title") or "").strip()
                         nth = seen_title.get(title, 0)
                         seen_title[title] = nth + 1
-                        if t.get("tag") != "必修":
+                        if required_only and t.get("tag") != "必修":
+                            opt_skipped += 1
                             continue
                         if t.get("state") == "已锁定":
                             continue
@@ -574,7 +585,11 @@ def run_job_execution(job_id: str):
                             "state": t.get("state", ""),
                         })
                         u_cnt += 1
-                append_log(job_id, f"Unit {u} 扫描到 {u_cnt} 个可执行必修任务")
+                unit_task_counts[u] = u_cnt
+                append_log(
+                    job_id,
+                    f"Unit {u} 共 {raw_cnt} 项：已跳过非必修 {opt_skipped} 项，可执行{'必修' if required_only else ''}任务 {u_cnt} 项",
+                )
 
             if task_limit > 0:
                 all_queue = all_queue[:task_limit]
@@ -582,9 +597,10 @@ def run_job_execution(job_id: str):
             update_job_fields(job_id, progress_total=total_tasks, progress_done=0, summary_json=json.dumps(summary, ensure_ascii=False))
 
             if total_tasks == 0:
-                append_log(job_id, "所选单元暂无未完成的必修客观题任务（若要复测已完成单元，请勾选「包含已完成任务」）。")
+                append_log(job_id, "所选单元暂无未完成的可执行必修任务（若要复查已完成单元，请勾选「包含已完成任务」）。")
 
             done_cnt = 0
+            unit_start_ts: dict[int, float] = {}
             for idx, item in enumerate(all_queue, 1):
                 if job_id in _CANCEL_FLAGS:
                     append_log(job_id, "收到用户取消指令，安全中止剩余任务。", "warn")
@@ -594,7 +610,11 @@ def run_job_execution(job_id: str):
                     )
                     return
 
-                step_label = f"[{idx}/{total_tasks}] U{item['unit']} · {item['section']} · {item['title']}"
+                u_cur = item["unit"]
+                if u_cur not in unit_start_ts:
+                    unit_start_ts[u_cur] = time.time()
+
+                step_label = f"[{idx}/{total_tasks}] U{u_cur} · {item['section']} · {item['title']}"
                 update_job_fields(job_id, current_step=step_label)
                 append_log(job_id, f"开始处理 {step_label}")
 
@@ -603,7 +623,7 @@ def run_job_execution(job_id: str):
                     time.sleep(1.0)
                 click_res = drive.call(
                     "click-row",
-                    unit=item["unit"],
+                    unit=u_cur,
                     title=item["title"],
                     section=item["section"],
                     nth=item["nth"],
@@ -613,7 +633,7 @@ def run_job_execution(job_id: str):
                     append_log(job_id, f"  跳过（打开任务失败）：{click_res.get('reason')}", "warn")
                     summary["totals"]["skipped"] += 1
                     summary["tasks"].append({
-                        "unit": item["unit"], "section": item["section"], "title": item["title"],
+                        "unit": u_cur, "section": item["section"], "title": item["title"],
                         "status": "navfail", "confidence": "-", "hit_rate": 0, "question_count": 0,
                     })
                     done_cnt += 1
@@ -627,14 +647,14 @@ def run_job_execution(job_id: str):
                     if stay_min > 0:
                         auto_solve._stay_heartbeat(drive, max(0.0, stay_min - (time.time() - t0) / 60.0))
                     summary["tasks"].append({
-                        "unit": item["unit"], "section": item["section"], "title": item["title"],
+                        "unit": u_cur, "section": item["section"], "title": item["title"],
                         "status": st_cards, "confidence": "HIGH", "hit_rate": 1.0, "question_count": 0,
                     })
                     append_log(job_id, f"  词汇卡处理完成：{st_cards}")
                 else:
                     sec_hint = f"{item['section']} · {item['title']}".strip(" ·")
                     rep = auto_solve.execute_current_page(
-                        drive, rag_conn, book=eff_book, unit=item["unit"],
+                        drive, rag_conn, book=eff_book, unit=u_cur,
                         do_fill=do_fill, auto_submit=auto_submit,
                         stay_min=max(0.0, stay_min - (time.time() - t0) / 60.0),
                         section_hint=sec_hint,
@@ -660,7 +680,7 @@ def run_job_execution(job_id: str):
                         summary["totals"]["skipped"] += 1
 
                     task_rec = {
-                        "unit": item["unit"],
+                        "unit": u_cur,
                         "section": item["section"],
                         "title": item["title"],
                         "status": st_page,
@@ -690,6 +710,21 @@ def run_job_execution(job_id: str):
 
                 done_cnt += 1
                 update_job_fields(job_id, progress_done=done_cnt, summary_json=json.dumps(summary, ensure_ascii=False))
+
+                # 单元学习时长补足：在当前单元最后一个任务完成后，若未达到 unit_stay_min 则心跳停留补足
+                is_last_of_unit = (idx == total_tasks) or (all_queue[idx]["unit"] != u_cur)
+                if is_last_of_unit and unit_stay_min > 0 and mode != "preview" and job_id not in _CANCEL_FLAGS:
+                    elapsed_min = (time.time() - unit_start_ts[u_cur]) / 60.0
+                    remain_min = unit_stay_min - elapsed_min
+                    if remain_min > 0.15:
+                        append_log(job_id, f"Unit {u_cur} 答题完毕，心跳挂机补足单元学习时长约 {remain_min:.1f} 分钟...")
+                        update_job_fields(job_id, current_step=f"U{u_cur} 挂机补足单元学习时长（约 {remain_min:.1f} 分钟）")
+                        # 分片停留，每 30s 检查一次取消标记
+                        remain_sec = int(remain_min * 60)
+                        while remain_sec > 0 and job_id not in _CANCEL_FLAGS:
+                            chunk_s = min(30, remain_sec)
+                            auto_solve._stay_heartbeat(drive, chunk_s / 60.0)
+                            remain_sec -= chunk_s
 
             append_log(
                 job_id,
@@ -983,14 +1018,16 @@ class UnipusHandler(BaseHTTPRequestHandler):
             book_query = str(body.get("book_query") or "").strip()
             unit_spec = str(body.get("unit_spec") or "1").strip()
             units = parse_units(unit_spec)
-            mode = str(body.get("mode") or "fill").strip()
+            mode = str(body.get("mode") or "auto_submit").strip()
             if mode not in ("preview", "fill", "auto_submit"):
-                mode = "fill"
-            stay_min = max(0.0, min(20.0, float(body.get("stay_min") or 0.0)))
+                mode = "auto_submit"
+            stay_min = max(0.0, min(10.0, float(body.get("stay_min") or 0.0)))
+            unit_stay_min = max(0.0, min(60.0, float(body.get("unit_stay_min") if body.get("unit_stay_min") is not None else 10.0)))
+            required_only = 1 if body.get("required_only", True) else 0
             include_done = 1 if body.get("include_done") else 0
             task_limit = max(0, min(50, int(body.get("task_limit") or 0)))
 
-            # 预演模式（preview）免费不扣额度；实际回填/提交按单元数扣额度
+            # 预演模式（preview）免费不扣额度；实际作答提交按单元数扣额度
             cost = 0 if mode == "preview" else len(units)
             conn = open_app_db()
             user = ensure_user(conn, account)
@@ -1017,9 +1054,9 @@ class UnipusHandler(BaseHTTPRequestHandler):
                     (ts, user["account_hash"]),
                 )
             conn.execute(
-                "INSERT INTO jobs (id, account_hash, display_account, course_name, book_query, unit_spec, mode, stay_min, include_done, task_limit, credit_cost, status, current_step, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', '已进入排队队列', ?)",
-                (job_id, user["account_hash"], user["display_account"], course_name, book_query, ",".join(map(str, units)), mode, stay_min, include_done, task_limit, cost, ts),
+                "INSERT INTO jobs (id, account_hash, display_account, course_name, book_query, unit_spec, mode, stay_min, unit_stay_min, required_only, include_done, task_limit, credit_cost, status, current_step, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', '已进入排队队列', ?)",
+                (job_id, user["account_hash"], user["display_account"], course_name, book_query, ",".join(map(str, units)), mode, stay_min, unit_stay_min, required_only, include_done, task_limit, cost, ts),
             )
             conn.commit()
             jrow = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -1131,6 +1168,10 @@ class UnipusHandler(BaseHTTPRequestHandler):
             plan = next((p for p in PLANS if p["id"] == plan_id), None)
             if not account or not plan:
                 return self._send_json({"ok": False, "error": "请选择有效套餐并填写账号"}, 400)
+            qty = max(1, min(20, int(body.get("quantity") or 1))) if plan.get("allow_qty") else 1
+            total_credits = plan["credits"] * qty
+            total_fen = plan["amount_fen"] * qty
+            plan_label = f"{plan['name']} × {qty}" if qty > 1 else plan["name"]
             conn = open_app_db()
             user = ensure_user(conn, account)
             order_no = f"UP{int(time.time())}{secrets.token_hex(3).upper()}"
@@ -1138,17 +1179,17 @@ class UnipusHandler(BaseHTTPRequestHandler):
             conn.execute(
                 "INSERT INTO orders (order_no, account_hash, display_account, plan_id, plan_name, amount_fen, credits, channel, status, pay_url, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?)",
-                (order_no, user["account_hash"], user["display_account"], plan["id"], plan["name"], plan["amount_fen"], plan["credits"], channel, ts),
+                (order_no, user["account_hash"], user["display_account"], plan["id"], plan_label, total_fen, total_credits, channel, ts),
             )
             conn.commit()
             conn.close()
             return self._send_json({
                 "ok": True,
                 "order_no": order_no,
-                "plan": plan,
+                "plan": {**plan, "name": plan_label, "credits": total_credits, "amount_fen": total_fen, "price_label": f"¥{total_fen / 100:.2f}"},
                 "channel": channel,
                 "gateway_ready": False,
-                "message": "订单已生成！当前为充值网关预留态：对接支付宝/微信/易支付商户参数后将在此返回收款二维码，回调 /api/billing/webhook/<channel> 自动加额度；目前可先通过卡密兑换测试加额。",
+                "message": "订单已生成！当前为支付网关预留态：后续接入支付宝/微信/易支付商户参数后将在此展示收款码并自动回调到账；当前可用卡密即时兑换测试。",
             }, 201)
 
         m_wh = re.match(r"^/api/billing/webhook/([a-zA-Z0-9_-]+)$", path)

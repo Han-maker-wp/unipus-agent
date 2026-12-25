@@ -12,7 +12,8 @@
 | --- | --- |
 | 🔍 **答案知识库** | 微信公开答案文章全量转录为 Markdown：新视野（三/四版）、新标准、新编（第四版）、新一代、思辨、现代大学英语、研究生英语等 21 系列，按「单元→小节→题号」组织，grep 即得 |
 | 🧠 **RAG 检索（v2）** | `tools/kb_rag.py`：层级分块 + **SQLite FTS5 BM25F** 索引（纯标准库离线、毫秒级增量同步、支持词库加权与课程代码别名），`search` / MCP `unipus_kb_rag` / `/kb-rag` 同源 |
-| 🤖 **通用自动作答脚本** | `tools/auto_solve.py`：直连本地 RAG 知识库与 `mcp/serve.mjs`，支持单页 `solve-page`、整单元巡航 `run-unit` 与离线自测 `solve-json --self-test`，默认只填不交、带置信度安全闸门 |
+| 🤖 **通用自动作答脚本** | `tools/auto_solve.py`：直连本地 RAG 知识库与 `mcp/serve.mjs`，支持单页 `solve-page`、整单元巡航 `run-unit` 与离线自测 `solve-json --self-test`（11/11 通过），带置信度安全闸门 |
+| 🌐 **Unipus Studio Web 控制台** | `web/`：Google Material Design 3 明暗双主题控制台（纯 Python 标准库 + SQLite，空闲 ~20MB 内存），支持一键拉取课程、单元区间、仅做必修过滤、单元学习时长保活、SSE 实时日志、本地 58 本书毫秒秒查与卡密/支付回调预留 |
 | 🎯 **自动定位作业** | 登录 → 课程 → 教程 → Unit → 小节任务，全程浏览器语义动作，不逆向接口 |
 | ✍️ **拟人化作答** | 逐题回填、≥1.5s 节流、随机抖动，避免「机器人式瞬完」触发风控 |
 | ✅ **三重核查** | 知识库比对 + 代入通顺性检查 + 独立复核，输出审核单；低置信度自动拒绝提交 |
@@ -57,15 +58,44 @@ evaluate 语法，零依赖）。任何能操作浏览器、能读本地文件�
 
 首次运行 AI 会问你要 **U校园账号密码**（只在本会话使用，不落盘）以及 **每节停留时长**（默认 10 分钟）。
 
-## 📚 知识库覆盖（节选，完整见 [knowledge/INDEX.md](knowledge/INDEX.md)）
+## 🌐 Unipus Studio Web 控制台（自托管 / 手机与轻量 Linux 服务器友好）
 
-| 系列 | 册数 | 状态 |
+不想在命令行敲参数，或者想把自动作答和 58 本教材毫秒秒查挂在自己的 Linux / ARM64 服务器上随时用手机浏览器打开？仓库内置了零额外 Python 依赖的 **Unipus Studio**（[web/server.py](web/server.py) + [web/static/](web/static/)）：
+
+- **Google Material Design 3 界面**：支持浅色 / 深色 / 跟随系统三态切换，桌面与移动端自适应；
+- **极简任务流**：输入账号密码（仅存于内存、登录完成后立刻擦除，不落盘）→ 一键「拉取课程」自动匹配本地 58 本书 → 选择「起始单元～结束单元」区间 → 默认仅处理老师设定的「必修」任务并自动补足每单元 10 分钟学习时长 → SSE 实时推流进度日志与在线审核单；
+- **免费本地 RAG 秒查**：内置「知识库秒查」标签页，直接检索本地 58 本书 / 18,264 块 SQLite FTS5 索引；
+- **额度、卡密与支付扩展位**：内置轻量化计费与额度表（支持卡密签发 `python3 web/server.py --mint-code 8`、在线兑换，以及支付宝 / 微信 / 聚合易支付标准订单与 HMAC-SHA256 签名异步回调 `POST /api/billing/webhook/<channel>`）。
+
+### 一键自托管启动
+
+```bash
+# 1. 安装浏览器驱动依赖（复用系统 Chromium，无需重复下载浏览器）
+cd mcp && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --omit=dev && cd ..
+
+# 2. 构建/更新本地 RAG 索引（58 本书 / 18,264 块）
+python3 tools/kb_rag.py update
+
+# 3. 启动 Web 控制台（默认 127.0.0.1:8795，可通过环境变量开放公网或挂 Nginx /unipus/ 反代）
+UNIPUS_WEB_HOST=0.0.0.0 UNIPUS_WEB_PORT=8795 UNIPUS_HEADLESS=1 python3 web/server.py
+```
+
+> **为什么不建议直接托管到 GitHub Pages？**
+> GitHub Pages 仅支持纯静态页面，无法运行 Python 后端、SQLite 索引和无头 Chromium 浏览器；将前后端一体部署在自己的 Linux VPS、树莓派或旧手机 Debian 服务器上（配合 Nginx / Cloudflare Tunnel），零跨域、国内出口 IP 更不易触发 SSO 验证码，且单实例常驻仅占 ~20 MB 内存。
+
+## 📚 知识库覆盖（已入库 **58 本 / 18,264 块**，完整见 [knowledge/INDEX.md](knowledge/INDEX.md)）
+
+| 系列 | 已入库 / 总册 | 状态 |
 | --- | --- | --- |
-| 新编大学英语（第四版） | 8 | 🟨 **综合教程1/2/3+视听说教程1 全书32单元已转录 ✅**，其余待源补录 |
-| 新视野大学英语（第四版/第三版） | 38+8 | 🟩 **新视野（第四版）主力书目全部转录 ✅**：读写教程1-4 全书24单元 + 视听说教程1-4（3845屏）+ 综合训练1-2 · 仅读写1 Unit 5 部分、视听说2 Unit 5 待源 |
-| 新标准大学英语（第二版/第三版） | 16 | 🟩 二版综合1-3 ✅、三版综合1-4（教师用书）✅；视听说 1-4 ⏳ |
-| 新一代大学英语 / E英语 / 大学思辨 / 现代大学英语 / 新交际英语 … | 100+ | ⏳ 源链接就绪（按热度排序见 [docs/transcription-queue.json](docs/transcription-queue.json)） |
-| 理解当代中国系列 | 22 | 🟩 **英语读写教程（U1-10）+ 汉英翻译教程（U3-12）+ 高级汉英笔译教程（U1-11）+ 大学英语综合教程1/2（教师用书，U1-6）已完成**；仅高级汉英笔译 U12 源被删、汉英翻译 U1-2 待源 |
+| 新编大学英语（第四版） | 6 / 8 | 🟩 **综合教程 1–3 + 视听说教程 1–3 全书已转录 ✅** |
+| 新视野大学英语（第四版/第三版） | 12 / 46 | 🟩 **第四版主力全部收齐 ✅**：读写教程 1–4（含 U5 补全）+ 视听说教程 1–4 + 综合训练 1–2；第三版视听说 1–3 ✅ |
+| 新标准大学英语（第二版/第三版） | 11 / 16 | 🟩 **第三版全系列 8 册满编收官 ✅**（综合 1–4 + 视听说 1–4 官方教师用书）；第二版综合 1–3 ✅ |
+| 现代大学英语（第二/三版） | 8 / 14 | 🟩 **精读 1–4（第三版）+ 听力 1–4（第二版）全系列收官 ✅** |
+| 新未来大学英语 | 5 / 7 | 🟩 **综合教程 1–2 + 视听说教程 1 / 3A / 3B 全书已转录 ✅** |
+| E英语（第二版） | 4 / 8 | 🟩 **E英语教程 1–4 官方教师用书全系列收官 ✅** |
+| 新一代大学英语 | 3 / 24 | 🟨 **综合教程 1（基础篇）+ 综合教程 1–2（提高篇）全书已转录 ✅** |
+| 理解当代中国系列 | 5 / 22 | 🟩 **英语读写 + 汉英翻译 + 高级汉英笔译 + 大学英语综合教程 1–2 ✅** |
+| 其余系列（大学思辨 / 新交际 / 研究生等） | 4 / 57 | ⏳ 源链接就绪（按热度排序见 [docs/transcription-queue.json](docs/transcription-queue.json)） |
 
 > ⏳ = 答案源文章链接已索引，按 [references/kb-builder.md](references/kb-builder.md) 十分钟补录一本书的单个单元。
 
@@ -105,10 +135,13 @@ A: 看 INDEX.md 是否有源链接；有链接就能按 kb-builder.md 让 AI 现
 │   ├── INDEX.md           # 21 系列 / 约 200 本总索引
 │   └── 新编大学英语（第四版）/…
 ├── tools/                 # 建库流水线：目录爬取 / 并发抓取-OCR（kb_pipeline.py）/ 质量校验（verify_kb.py）
-│   ├── kb_rag.py          # RAG 检索层 v2：层级分块 + SQLite FTS5 BM25F + 增量同步 + 12条eval（纯标准库离线）
-│   ├── auto_solve.py      # 基于本地 RAG 的通用自动作答脚本（solve-page / run-unit / solve-json，默认只填不交）
+│   ├── kb_rag.py          # RAG 检索层 v2：层级分块 + SQLite FTS5 BM25F + 增量同步 + 15条eval（纯标准库离线）
+│   ├── auto_solve.py      # 基于本地 RAG 的通用自动作答脚本（solve-page / run-unit / solve-json，11条自测全过）
 │   └── rank_queue.py      # 按「使用人数（热度）」给剩余书目排序 → docs/transcription-queue.json
-├── mcp/                   # unipus-mcp：浏览器自动化 MCP 服务端（13 工具，可选接入，见 mcp/README.md）
+├── web/                   # Unipus Studio Web 控制台（Google M3 明暗双主题 + 串行队列 + SSE + 卡密/支付预留）
+│   ├── server.py          # 纯 Python 标准库后端服务 + SQLite 任务/额度库
+│   └── static/            # index.html / app.css / app.js
+├── mcp/                   # unipus-mcp：浏览器自动化 MCP 服务端（13 工具，支持无头 ARM64 与有头桌面模式）
 └── docs/screenshots/      # 界面结构存证
 ```
 
