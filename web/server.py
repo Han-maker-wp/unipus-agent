@@ -716,7 +716,7 @@ def worker_loop():
 
 def get_system_health() -> dict:
     rag_conn = kb_rag.open_db()
-    books_cnt = rag_conn.execute("SELECT COUNT(DISTINCT book) FROM chunks").fetchone()[0]
+    books_cnt = rag_conn.execute("SELECT COUNT(DISTINCT series || '/' || book) FROM chunks").fetchone()[0]
     chunks_cnt = rag_conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
     rag_conn.close()
 
@@ -1203,9 +1203,9 @@ def main():
         return
 
     # 启动时确保 RAG 索引存在
-    if not kb_rag.DB_PATH.exists():
+    if not kb_rag.DB_FILE.exists():
         print("[web] 首次启动，正在构建本地 SQLite RAG 索引...")
-        kb_rag.build_index(force=True)
+        kb_rag.open_db().close()
 
     t = threading.Thread(target=worker_loop, daemon=True, name="unipus-worker")
     t.start()

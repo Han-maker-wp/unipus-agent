@@ -47,6 +47,7 @@ body {
 }
 
 .tabular-nums { font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
 
 .visually-hidden:where(:not(:focus-within, :active)) {
   position: absolute !important;
