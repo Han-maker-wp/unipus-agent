@@ -652,6 +652,15 @@ EVAL_CASES = [
     ("无 --unit 时自动感知查询中的 Unit 3", "Unit 3 Banked cloze",
      {"book": "新编大学英语 综合教程3"},
      lambda rs: bool(rs) and rs[0]["unit"] == 3),
+    ("新编四版视听说2 U1 检索（WorkBuddy 新入库）", "Mind the gap Warming up",
+     {"book": "nce_4_ls_2", "unit": 1},
+     lambda rs: bool(rs) and "视听说教程2" in rs[0]["book"] and rs[0]["unit"] == 1),
+    ("新编四版视听说3 U1 Viewing 校订答案（1. C）", "Viewing and understanding Mid-career",
+     {"book": "nce_4_ls_3", "unit": 1},
+     lambda rs: any("视听说教程3" in r["book"] and r["unit"] == 1 and "1. C" in r["text"] for r in rs)),
+    ("新视野四版读写1 U5 补全检索", "Friendship across border Banked cloze",
+     {"book": "nse_4_rw_1", "unit": 5},
+     lambda rs: any("读写教程1" in r["book"] and r["unit"] == 5 for r in rs)),
 ]
 
 
