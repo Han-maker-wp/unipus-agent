@@ -230,7 +230,7 @@
 | 现代大学英语 听力1答案（第二版） | ✅ 源为教师用书，Unit 1-14 全转录（含参考答案与听力原文，HEEP 官方原生 PDF，2026-12-25） | [HEEP 官方教师用书](https://heep.fltrp.com/book/support/bookinfo?id=2914) · [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247503329&idx=1&sn=d741ab1d87f52c8ef8514dac69c54b83&scene=21) | [现代大学英语 听力1（第二版）](./现代大学英语/现代大学英语 听力1（第二版）.md) |
 | 现代大学英语 听力2答案（第二版） | ✅ 源为教师用书，Unit 1-14 全转录（含参考答案与听力原文，HEEP 官方原生 PDF，2026-12-25） | [HEEP 官方教师用书](https://heep.fltrp.com/book/support/bookinfo?id=3008) · [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247503329&idx=2&sn=76c0d7cc3f9c0fbe2d5252d4f0173aa1&scene=21) | [现代大学英语 听力2（第二版）](./现代大学英语/现代大学英语 听力2（第二版）.md) |
 | 现代大学英语 听力3答案（第二版） | ✅ 源为教师用书，Unit 1-12 全转录（含参考答案与听力原文，HEEP 官方原生 PDF，2026-12-25） | [HEEP 官方教师用书](https://heep.fltrp.com/book/support/bookinfo?id=3101) · [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247503329&idx=3&sn=ca52388db446b205335be666de064ccd&scene=21) | [现代大学英语 听力3（第二版）](./现代大学英语/现代大学英语 听力3（第二版）.md) |
-| 现代大学英语 听力4答案（第二版） | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247503329&idx=4&sn=a794a56de95bdefc59563a03140ebf1a&scene=21) | [现代大学英语 听力4（第二版）](./现代大学英语/现代大学英语 听力4（第二版）.md) |
+| 现代大学英语 听力4答案（第二版） | ✅ 源为教师用书，Unit 1-12 全转录（含参考答案与听力原文，HEEP 官方原生 PDF，2026-12-25） | [HEEP 官方教师用书](https://heep.fltrp.com/book/support/bookinfo?id=3226) · [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247503329&idx=4&sn=a794a56de95bdefc59563a03140ebf1a&scene=21) | [现代大学英语 听力4（第二版）](./现代大学英语/现代大学英语 听力4（第二版）.md) |
 
 ## 新交际英语
 
