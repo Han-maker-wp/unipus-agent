@@ -1077,11 +1077,26 @@ progress::-moz-progress-bar { background: var(--accent); }
 .plan-qty-row label { font-size: var(--text-sm); color: var(--text-muted); white-space: nowrap; }
 .plan-qty-row select { min-height: 40px; padding: 6px 10px; }
 
+.redeem-featured {
+  padding: 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  margin-top: 14px;
+}
+
+.shop-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
 .redeem-row {
   display: flex;
   gap: 12px;
   align-items: flex-end;
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .channel-list {

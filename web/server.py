@@ -50,7 +50,19 @@ import auto_solve  # noqa: E402
 HOST = os.environ.get("UNIPUS_WEB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("UNIPUS_WEB_PORT", "8795"))
 FREE_TRIAL_CREDITS = int(os.environ.get("UNIPUS_FREE_CREDITS", "3"))
-ADMIN_SECRET = os.environ.get("UNIPUS_ADMIN_SECRET", "vivo2026-admin")
+def _load_admin_secret() -> str:
+    env_val = os.environ.get("UNIPUS_ADMIN_SECRET", "").strip()
+    if env_val:
+        return env_val
+    sec_file = DATA_DIR / ".admin_secret"
+    if sec_file.is_file():
+        val = sec_file.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    return "vivo2026-admin"
+
+
+ADMIN_SECRET = _load_admin_secret()
 PAY_SECRET = os.environ.get("UNIPUS_PAY_SECRET", "change-me-pay-secret")
 HEADLESS_MODE = os.environ.get("UNIPUS_HEADLESS", "1")
 CHROME_PATH = os.environ.get("UNIPUS_CHROME_PATH", "")
@@ -97,6 +109,22 @@ _SSE_SUBS: dict[str, list[queue.Queue]] = {}
 _WORKER_WAKE = threading.Event()
 _PROBE_LOCK = threading.Lock()
 _ACTIVE_JOB_ID: str | None = None
+_ADMIN_FAIL_LOCK = threading.Lock()
+_ADMIN_FAILS: dict[str, list[float]] = {}
+_CARD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def normalize_card_code(raw: str) -> str:
+    s = re.sub(r"[\s\u3000]+", "", str(raw or "")).upper()
+    s = re.sub(r"[—–－_]+", "-", s)
+    return s
+
+
+def generate_card_code(credits: int, prefix: str = "") -> str:
+    pfx = re.sub(r"[^A-Z0-9]", "", (prefix or "").upper())[:6] or f"U{credits}"
+    p1 = "".join(secrets.choice(_CARD_ALPHABET) for _ in range(4))
+    p2 = "".join(secrets.choice(_CARD_ALPHABET) for _ in range(4))
+    return f"{pfx}-{p1}-{p2}"
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9_\u4e00-\u9fff-]{3,24}$")
@@ -262,8 +290,15 @@ def init_app_db():
     if "site_user_id" not in order_cols:
         conn.execute("ALTER TABLE orders ADD COLUMN site_user_id TEXT NOT NULL DEFAULT ''")
 
+    code_cols = {r[1] for r in conn.execute("PRAGMA table_info(redeem_codes)").fetchall()}
+    if "batch_id" not in code_cols:
+        conn.execute("ALTER TABLE redeem_codes ADD COLUMN batch_id TEXT NOT NULL DEFAULT ''")
+    if "note" not in code_cols:
+        conn.execute("ALTER TABLE redeem_codes ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+
     conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_suid ON jobs(site_user_id, created_at DESC)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_suid ON orders(site_user_id, created_at DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_redeem_batch ON redeem_codes(batch_id, status)")
 
     # 重启恢复：把异常中断的 running 任务标记为 failed 并退回额度
     stale = conn.execute("SELECT id, site_user_id, credit_cost FROM jobs WHERE status='running'").fetchall()
@@ -339,6 +374,18 @@ def init_app_db():
             (json.dumps(default_promos, ensure_ascii=False), now_iso()),
         )
 
+    if not conn.execute("SELECT 1 FROM site_config WHERE key='shop'").fetchone():
+        default_shop = {
+            "enabled": True,
+            "xianyu_url": "",
+            "taobao_url": "",
+            "note": "支持在闲鱼 / 淘宝购卡（24 小时自动发货），复制卡密粘贴至下方即可 0 秒到账。",
+        }
+        conn.execute(
+            "INSERT INTO site_config (key, value_json, updated_at) VALUES ('shop', ?, ?)",
+            (json.dumps(default_shop, ensure_ascii=False), now_iso()),
+        )
+
     conn.commit()
     conn.close()
 
@@ -372,11 +419,54 @@ def get_site_info() -> dict:
     ]
     c_row = conn.execute("SELECT value_json FROM site_config WHERE key='contact'").fetchone()
     p_row = conn.execute("SELECT value_json FROM site_config WHERE key='promos'").fetchone()
+    s_row = conn.execute("SELECT value_json FROM site_config WHERE key='shop'").fetchone()
     conn.close()
     contact = json.loads(c_row["value_json"]) if c_row else {}
     promos = json.loads(p_row["value_json"]) if p_row else []
     promos = [p for p in promos if p.get("enabled", True)]
-    return {"ok": True, "announcements": notices, "contact": contact, "promos": promos}
+    shop = json.loads(s_row["value_json"]) if s_row else {}
+    return {"ok": True, "announcements": notices, "contact": contact, "promos": promos, "shop": shop}
+
+
+def mint_card_batch(credits: int, count: int, plan_name: str = "", prefix: str = "", note: str = "", batch_id: str = "") -> dict:
+    credits = max(1, min(500, int(credits)))
+    count = max(1, min(500, int(count)))
+    if not plan_name:
+        if credits == 1:
+            plan_name = "单单元卡密（1 单元）"
+        elif credits == 8:
+            plan_name = "整本教材卡密（8 单元）"
+        else:
+            plan_name = f"卡密充值（{credits} 单元）"
+    ts = now_iso()
+    bid = batch_id.strip() or f"B{datetime.now().strftime('%m%d%H%M')}-{secrets.token_hex(2).upper()}"
+    codes = []
+    conn = open_app_db()
+    try:
+        while len(codes) < count:
+            code = generate_card_code(credits, prefix)
+            try:
+                conn.execute(
+                    "INSERT INTO redeem_codes (code, credits, plan_name, status, batch_id, note, created_at) "
+                    "VALUES (?, ?, ?, 'unused', ?, ?, ?)",
+                    (code, credits, plan_name, bid, note.strip(), ts),
+                )
+                codes.append(code)
+            except sqlite3.IntegrityError:
+                continue
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "batch_id": bid,
+        "credits": credits,
+        "plan_name": plan_name,
+        "note": note.strip(),
+        "count": len(codes),
+        "codes": codes,
+        "export_text": "\n".join(codes),
+        "created_at": ts,
+    }
 
 
 def serialize_site_user(row) -> dict:
@@ -1066,9 +1156,32 @@ class UnipusHandler(BaseHTTPRequestHandler):
         conn.close()
         return f"{SESSION_COOKIE_NAME}={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_DAYS * 86400}"
 
+    def _client_ip(self) -> str:
+        xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        return xff or (self.client_address[0] if self.client_address else "unknown")
+
+    def _check_admin_auth(self, body: dict | None = None) -> tuple[bool, int, str]:
+        ip = self._client_ip()
+        now_t = time.time()
+        with _ADMIN_FAIL_LOCK:
+            fails = [t for t in _ADMIN_FAILS.get(ip, []) if now_t - t < 300]
+            _ADMIN_FAILS[ip] = fails
+            if len(fails) >= 8:
+                return False, 429, "管理密钥错误次数过多，请 5 分钟后再试"
+        token = (self.headers.get("X-Admin-Secret") or (body or {}).get("secret") or "").strip()
+        if token and hmac.compare_digest(token, ADMIN_SECRET):
+            with _ADMIN_FAIL_LOCK:
+                _ADMIN_FAILS.pop(ip, None)
+            return True, 200, ""
+        with _ADMIN_FAIL_LOCK:
+            _ADMIN_FAILS.setdefault(ip, []).append(now_t)
+        return False, 403, "管理员密钥错误"
+
     def _serve_static(self, rel_path: str):
         if rel_path in ("", "/"):
             rel_path = "index.html"
+        elif rel_path in ("/admin", "/admin/"):
+            rel_path = "admin.html"
         rel_path = rel_path.lstrip("/")
         target = (STATIC_DIR / rel_path).resolve()
         if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
@@ -1102,6 +1215,127 @@ class UnipusHandler(BaseHTTPRequestHandler):
 
         if path == "/api/site/info":
             return self._send_json(get_site_info())
+
+        if path == "/api/admin/overview":
+            ok, st_code, err = self._check_admin_auth()
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            status_f = q1("status").strip()
+            batch_f = q1("batch").strip()
+            q_f = q1("q").strip().upper()
+            conn = open_app_db()
+            inv = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT credits, "
+                    "SUM(CASE WHEN status='unused' THEN 1 ELSE 0 END) AS unused, "
+                    "SUM(CASE WHEN status='used' THEN 1 ELSE 0 END) AS used, "
+                    "SUM(CASE WHEN status='revoked' THEN 1 ELSE 0 END) AS revoked "
+                    "FROM redeem_codes GROUP BY credits ORDER BY credits ASC"
+                ).fetchall()
+            ]
+            batches = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT COALESCE(NULLIF(batch_id,''), 'LEGACY') AS batch_id, credits, plan_name, MAX(note) AS note, "
+                    "COUNT(*) AS total, "
+                    "SUM(CASE WHEN status='unused' THEN 1 ELSE 0 END) AS unused, "
+                    "SUM(CASE WHEN status='used' THEN 1 ELSE 0 END) AS used, "
+                    "SUM(CASE WHEN status='revoked' THEN 1 ELSE 0 END) AS revoked, "
+                    "MAX(created_at) AS created_at "
+                    "FROM redeem_codes GROUP BY COALESCE(NULLIF(batch_id,''), 'LEGACY'), credits, plan_name "
+                    "ORDER BY created_at DESC LIMIT 30"
+                ).fetchall()
+            ]
+            where = ["1=1"]
+            params: list = []
+            if status_f in ("unused", "used", "revoked"):
+                where.append("c.status=?")
+                params.append(status_f)
+            if batch_f:
+                if batch_f == "LEGACY":
+                    where.append("(c.batch_id='' OR c.batch_id IS NULL)")
+                else:
+                    where.append("c.batch_id=?")
+                    params.append(batch_f)
+            if q_f:
+                where.append("(UPPER(c.code) LIKE ? OR UPPER(c.batch_id) LIKE ? OR UPPER(c.note) LIKE ?)")
+                params.extend([f"%{q_f}%", f"%{q_f}%", f"%{q_f}%"])
+            codes = [
+                dict(r)
+                for r in conn.execute(
+                    f"SELECT c.code, c.credits, c.plan_name, c.status, c.batch_id, c.note, c.used_at, c.created_at, u.username AS used_username "
+                    f"FROM redeem_codes c LEFT JOIN site_users u ON u.id = c.used_by "
+                    f"WHERE {' AND '.join(where)} ORDER BY c.created_at DESC, c.code ASC LIMIT 200",
+                    params,
+                ).fetchall()
+            ]
+            orders = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT o.order_no, u.username, o.plan_name, o.amount_fen, o.credits, o.channel, o.status, o.created_at, o.paid_at "
+                    "FROM orders o LEFT JOIN site_users u ON u.id = o.site_user_id "
+                    "WHERE o.channel != 'card_key' ORDER BY o.created_at DESC LIMIT 30"
+                ).fetchall()
+            ]
+            reports = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, username, category, job_id, user_contact, detail, status, created_at "
+                    "FROM issue_reports ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END, id DESC LIMIT 30"
+                ).fetchall()
+            ]
+            notices = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, title, content, level, active, created_at FROM announcements ORDER BY id DESC LIMIT 20"
+                ).fetchall()
+            ]
+            s_row = conn.execute("SELECT value_json FROM site_config WHERE key='shop'").fetchone()
+            total_users = conn.execute("SELECT COUNT(*) FROM site_users").fetchone()[0]
+            conn.close()
+            return self._send_json({
+                "ok": True,
+                "stats": {"total_users": total_users, "inventory": inv},
+                "batches": batches,
+                "codes": codes,
+                "orders": orders,
+                "reports": reports,
+                "notices": notices,
+                "shop": json.loads(s_row["value_json"]) if s_row else {},
+            })
+
+        if path == "/api/admin/codes/export":
+            ok, st_code, err = self._check_admin_auth()
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            batch_f = q1("batch").strip()
+            credits_f = q1("credits").strip()
+            where = ["status='unused'"]
+            params = []
+            if batch_f:
+                where.append("batch_id=?")
+                params.append(batch_f)
+            if credits_f.isdigit():
+                where.append("credits=?")
+                params.append(int(credits_f))
+            conn = open_app_db()
+            rows = conn.execute(
+                f"SELECT code FROM redeem_codes WHERE {' AND '.join(where)} ORDER BY created_at DESC, code ASC LIMIT 1000",
+                params,
+            ).fetchall()
+            conn.close()
+            txt = "\n".join(r["code"] for r in rows) + ("\n" if rows else "")
+            raw = txt.encode("utf-8")
+            fname = f"unipus-codes-{batch_f or (credits_f + 'u' if credits_f else 'all')}.txt"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
 
         if path == "/api/auth/me":
             user = self._get_current_user()
@@ -1553,22 +1787,29 @@ class UnipusHandler(BaseHTTPRequestHandler):
             user = self._get_current_user()
             if not user:
                 return self._send_json({"ok": False, "need_auth": True, "error": "请先登录账号后再兑换卡密"}, 401)
-            code = str(body.get("code") or "").strip().upper()
+            code = normalize_card_code(body.get("code") or "")
             if not code:
                 return self._send_json({"ok": False, "error": "请输入卡密激活码"}, 400)
             conn = open_app_db()
             crow = conn.execute("SELECT * FROM redeem_codes WHERE code=?", (code,)).fetchone()
             if not crow:
                 conn.close()
-                return self._send_json({"ok": False, "error": "卡密不存在，请检查拼写"}, 404)
+                return self._send_json({"ok": False, "error": "卡密不存在，请检查拼写（注意区分连字符）"}, 404)
+            if crow["status"] == "revoked":
+                conn.close()
+                return self._send_json({"ok": False, "error": "该卡密已作废失效，如有疑问请联系卖家/站长"}, 409)
             if crow["status"] != "unused":
                 conn.close()
                 return self._send_json({"ok": False, "error": "该卡密已被兑换使用"}, 409)
             ts = now_iso()
-            conn.execute(
-                "UPDATE redeem_codes SET status='used', used_by=?, used_at=? WHERE code=?",
+            cur = conn.execute(
+                "UPDATE redeem_codes SET status='used', used_by=?, used_at=? WHERE code=? AND status='unused'",
                 (user["id"], ts, code),
             )
+            if cur.rowcount != 1:
+                conn.rollback()
+                conn.close()
+                return self._send_json({"ok": False, "error": "该卡密刚刚已被兑换，请勿重复提交"}, 409)
             conn.execute(
                 "UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?",
                 (crow["credits"], ts, user["id"]),
@@ -1686,25 +1927,119 @@ class UnipusHandler(BaseHTTPRequestHandler):
             }, 201)
 
         if path == "/api/admin/codes":
-            token = (self.headers.get("X-Admin-Secret") or str(body.get("secret") or "")).strip()
-            if not hmac.compare_digest(token, ADMIN_SECRET):
-                return self._send_json({"ok": False, "error": "管理员密钥错误"}, 403)
-            count = max(1, min(100, int(body.get("count") or 1)))
-            credits = max(1, min(200, int(body.get("credits") or 8)))
-            plan_name = str(body.get("plan_name") or f"卡密充值（{credits} 单元）")
-            codes = []
-            ts = now_iso()
+            ok, st_code, err = self._check_admin_auth(body)
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            res = mint_card_batch(
+                credits=int(body.get("credits") or 8),
+                count=int(body.get("count") or 1),
+                plan_name=str(body.get("plan_name") or "").strip(),
+                prefix=str(body.get("prefix") or "").strip(),
+                note=str(body.get("note") or "").strip(),
+                batch_id=str(body.get("batch_id") or "").strip(),
+            )
+            return self._send_json({"ok": True, **res}, 201)
+
+        if path == "/api/admin/codes/revoke":
+            ok, st_code, err = self._check_admin_auth(body)
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            code = normalize_card_code(body.get("code") or "")
+            batch_id = str(body.get("batch_id") or "").strip()
             conn = open_app_db()
-            for _ in range(count):
-                code = f"UP-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
-                conn.execute(
-                    "INSERT INTO redeem_codes (code, credits, plan_name, status, created_at) VALUES (?, ?, ?, 'unused', ?)",
-                    (code, credits, plan_name, ts),
-                )
-                codes.append(code)
+            if code:
+                cur = conn.execute("UPDATE redeem_codes SET status='revoked' WHERE code=? AND status='unused'", (code,))
+                affected = cur.rowcount
+            elif batch_id:
+                cur = conn.execute("UPDATE redeem_codes SET status='revoked' WHERE batch_id=? AND status='unused'", (batch_id,))
+                affected = cur.rowcount
+            else:
+                conn.close()
+                return self._send_json({"ok": False, "error": "请指定要作废的卡密或批次号"}, 400)
             conn.commit()
             conn.close()
-            return self._send_json({"ok": True, "codes": codes, "credits": credits})
+            return self._send_json({"ok": True, "revoked": affected})
+
+        if path == "/api/admin/orders/approve":
+            ok, st_code, err = self._check_admin_auth(body)
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            ono = str(body.get("order_no") or "").strip()
+            conn = open_app_db()
+            orow = conn.execute("SELECT * FROM orders WHERE order_no=?", (ono,)).fetchone()
+            if not orow:
+                conn.close()
+                return self._send_json({"ok": False, "error": "订单不存在"}, 404)
+            if orow["status"] == "paid":
+                conn.close()
+                return self._send_json({"ok": True, "already_paid": True})
+            ts = now_iso()
+            conn.execute("UPDATE orders SET status='paid', paid_at=? WHERE order_no=?", (ts, ono))
+            if orow["site_user_id"]:
+                conn.execute("UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?", (orow["credits"], ts, orow["site_user_id"]))
+            conn.commit()
+            conn.close()
+            return self._send_json({"ok": True, "order_no": ono, "credited": orow["credits"]})
+
+        if path == "/api/admin/reports/resolve":
+            ok, st_code, err = self._check_admin_auth(body)
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            rid = int(body.get("id") or 0)
+            conn = open_app_db()
+            conn.execute("UPDATE issue_reports SET status='resolved' WHERE id=?", (rid,))
+            conn.commit()
+            conn.close()
+            return self._send_json({"ok": True, "id": rid})
+
+        if path == "/api/admin/notices":
+            ok, st_code, err = self._check_admin_auth(body)
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            action = str(body.get("action") or "add").strip()
+            conn = open_app_db()
+            if action == "delete":
+                nid = int(body.get("id") or 0)
+                conn.execute("UPDATE announcements SET active=0 WHERE id=?", (nid,))
+                conn.commit()
+                conn.close()
+                return self._send_json({"ok": True, "deleted": nid})
+            title = str(body.get("title") or "").strip()
+            content = str(body.get("content") or title).strip()
+            level = str(body.get("level") or "info").strip()
+            if level not in ("info", "ok", "warn"):
+                level = "info"
+            if not title:
+                conn.close()
+                return self._send_json({"ok": False, "error": "请输入公告标题"}, 400)
+            cur = conn.execute(
+                "INSERT INTO announcements (title, content, level, pinned, active, created_at) VALUES (?, ?, ?, 1, 1, ?)",
+                (title, content, level, now_iso()),
+            )
+            nid = cur.lastrowid
+            conn.commit()
+            conn.close()
+            return self._send_json({"ok": True, "id": nid}, 201)
+
+        if path == "/api/admin/shop":
+            ok, st_code, err = self._check_admin_auth(body)
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            conn = open_app_db()
+            row = conn.execute("SELECT value_json FROM site_config WHERE key='shop'").fetchone()
+            shop = json.loads(row["value_json"]) if row else {}
+            for k in ("xianyu_url", "taobao_url", "note"):
+                if k in body and body[k] is not None:
+                    shop[k] = str(body[k]).strip()
+            if "enabled" in body:
+                shop["enabled"] = bool(body["enabled"])
+            conn.execute(
+                "INSERT OR REPLACE INTO site_config (key, value_json, updated_at) VALUES ('shop', ?, ?)",
+                (json.dumps(shop, ensure_ascii=False), now_iso()),
+            )
+            conn.commit()
+            conn.close()
+            return self._send_json({"ok": True, "shop": shop})
 
         return self._send_json({"ok": False, "error": "API endpoint not found"}, 404)
 
@@ -1714,7 +2049,18 @@ def main():
     ap.add_argument("--host", default=HOST)
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--mint-code", type=int, default=0, help="生成指定额度的卡密并退出")
-    ap.add_argument("--count", type=int, default=1, help="配合 --mint-code 批量生成张数")
+    ap.add_argument("--count", type=int, default=1, help="配合 --mint-code 批量生成张数（最高 500）")
+    ap.add_argument("--prefix", default="", help="配合 --mint-code 自定义卡密前缀（如 XY8 / TB1）")
+    ap.add_argument("--note", default="", help="配合 --mint-code 批次备注（如 闲鱼整本第1批）")
+    ap.add_argument("--export-file", default="", help="配合 --mint-code 将纯卡密一行一码写入文本文件")
+    ap.add_argument("--list-codes", action="store_true", help="查看卡密库存与批次明细")
+    ap.add_argument("--code-status", default="", choices=["", "unused", "used", "revoked"], help="配合 --list-codes 筛选状态")
+    ap.add_argument("--batch", default="", help="配合 --list-codes 筛选批次号")
+    ap.add_argument("--revoke-code", default="", help="作废指定未使用的卡密（用于买家退款）")
+    ap.add_argument("--set-shop", action="store_true", help="配置闲鱼 / 淘宝自动发货店铺链接")
+    ap.add_argument("--xianyu-url", default=None, help="闲鱼商品或主页链接")
+    ap.add_argument("--taobao-url", default=None, help="淘宝商品或店铺链接")
+    ap.add_argument("--shop-note", default=None, help="购卡提示文案")
     ap.add_argument("--list-orders", action="store_true", help="查看最近订单（含待核对收款订单）")
     ap.add_argument("--approve-order", default="", help="手动确认收款订单并给对应账号到账")
     # 公告管理
@@ -1881,19 +2227,77 @@ def main():
         print(f"✅ 订单 {ono} 已确认收款，已到账 +{orow['credits']} 单元！")
         return
 
-    if args.mint_code > 0:
-        n = max(1, min(100, args.count))
+    if args.set_shop:
         conn = open_app_db()
-        ts = now_iso()
-        for _ in range(n):
-            code = f"UP-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
-            conn.execute(
-                "INSERT INTO redeem_codes (code, credits, plan_name, status, created_at) VALUES (?, ?, ?, 'unused', ?)",
-                (code, args.mint_code, f"手动签发卡密（{args.mint_code} 单元）", ts),
-            )
-            print(f"{code}  ({args.mint_code} 单元)")
+        row = conn.execute("SELECT value_json FROM site_config WHERE key='shop'").fetchone()
+        shop = json.loads(row["value_json"]) if row else {"enabled": True}
+        if args.xianyu_url is not None:
+            shop["xianyu_url"] = args.xianyu_url.strip()
+        if args.taobao_url is not None:
+            shop["taobao_url"] = args.taobao_url.strip()
+        if args.shop_note is not None:
+            shop["note"] = args.shop_note.strip()
+        conn.execute(
+            "INSERT OR REPLACE INTO site_config (key, value_json, updated_at) VALUES ('shop', ?, ?)",
+            (json.dumps(shop, ensure_ascii=False), now_iso()),
+        )
         conn.commit()
         conn.close()
+        print("✅ 店铺购卡配置已更新：", json.dumps(shop, ensure_ascii=False))
+        return
+
+    if args.revoke_code:
+        c = normalize_card_code(args.revoke_code)
+        conn = open_app_db()
+        cur = conn.execute("UPDATE redeem_codes SET status='revoked' WHERE code=? AND status='unused'", (c,))
+        conn.commit()
+        conn.close()
+        print(f"✅ 卡密 {c} 已作废（影响 {cur.rowcount} 条）" if cur.rowcount else f"⚠️ 未找到未使用状态的卡密 {c}")
+        return
+
+    if args.list_codes:
+        conn = open_app_db()
+        inv = conn.execute(
+            "SELECT credits, SUM(CASE WHEN status='unused' THEN 1 ELSE 0 END) AS u, "
+            "SUM(CASE WHEN status='used' THEN 1 ELSE 0 END) AS d, "
+            "SUM(CASE WHEN status='revoked' THEN 1 ELSE 0 END) AS r "
+            "FROM redeem_codes GROUP BY credits ORDER BY credits ASC"
+        ).fetchall()
+        print("=== 卡密库存汇总 ===")
+        for x in inv:
+            print(f"  {x['credits']} 单元卡 | 未用:{x['u']} | 已用:{x['d']} | 作废:{x['r']}")
+        where = ["1=1"]
+        params = []
+        if args.code_status:
+            where.append("status=?")
+            params.append(args.code_status)
+        if args.batch:
+            where.append("batch_id=?")
+            params.append(args.batch)
+        rows = conn.execute(
+            f"SELECT code, credits, status, batch_id, note, created_at FROM redeem_codes "
+            f"WHERE {' AND '.join(where)} ORDER BY created_at DESC LIMIT 50",
+            params,
+        ).fetchall()
+        conn.close()
+        print("=== 最近卡密明细（最多 50 条）===")
+        for r in rows:
+            print(f"  {r['code']} | {r['credits']}单元 | {r['status']} | 批次:{r['batch_id'] or '-'} | {r['note'] or '-'}")
+        return
+
+    if args.mint_code > 0:
+        res = mint_card_batch(
+            credits=args.mint_code,
+            count=args.count,
+            prefix=args.prefix,
+            note=args.note,
+        )
+        if args.export_file:
+            Path(args.export_file).write_text(res["export_text"] + "\n", encoding="utf-8")
+            print(f"✅ 已生成批次 {res['batch_id']}（{res['count']} 张 × {res['credits']} 单元），纯卡密已导出至 {args.export_file}")
+        else:
+            print(f"# 批次 {res['batch_id']} | {res['plan_name']} | 共 {res['count']} 张（以下可直接复制粘贴至闲鱼/淘宝自动发货）")
+            print(res["export_text"])
         return
 
     if not kb_rag.DB_FILE.exists():

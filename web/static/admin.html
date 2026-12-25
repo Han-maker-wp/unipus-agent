@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('color-scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <title>站长卡密与运营管理台 · Unipus Studio</title>
+  <link rel="stylesheet" href="./app.css">
+  <style>
+    .admin-shell { max-width: 1200px; margin: 0 auto; padding: 24px 20px 56px; }
+    .admin-login-card { max-width: 460px; margin: 48px auto; }
+    .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .stat-tile { padding: 16px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface); }
+    .stat-label { font-size: var(--text-sm); color: var(--text-muted); }
+    .stat-num { font-size: 1.6rem; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 4px; }
+    .stat-sub { font-size: 0.78rem; color: var(--text-muted); margin-top: 2px; }
+    .preset-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .mint-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .export-box {
+      width: 100%;
+      min-height: 150px;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--term-bg);
+      color: #e8eaed;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88rem;
+      line-height: 1.6;
+      resize: vertical;
+    }
+    .toolbar-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+    .toolbar-row input, .toolbar-row select { width: auto; min-height: 40px; padding: 6px 12px; font-size: var(--text-sm); }
+    .admin-section { margin-bottom: 24px; }
+    .code-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; letter-spacing: 0.03em; }
+    .st-unused { background: var(--ok-bg); color: var(--ok); }
+    .st-used { background: var(--surface-2); color: var(--text-muted); }
+    .st-revoked { background: var(--danger-bg); color: var(--danger); }
+    .st-open { background: var(--warn-bg); color: var(--warn); }
+    .st-resolved { background: var(--ok-bg); color: var(--ok); }
+    @media (max-width: 760px) {
+      .mint-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .mint-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="app-bar-inner">
+      <a class="brand" href="./">
+        <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+          <circle cx="9" cy="9" r="5" fill="#4285F4"/>
+          <circle cx="19" cy="9" r="5" fill="#EA4335"/>
+          <circle cx="9" cy="19" r="5" fill="#FBBC05"/>
+          <circle cx="19" cy="19" r="5" fill="#34A853"/>
+        </svg>
+        <span class="brand-name">Unipus 站长卡密台</span>
+      </a>
+      <nav class="top-nav" id="admin-nav" role="tablist" hidden>
+        <button type="button" class="nav-tab" role="tab" aria-selected="true" data-tab="mint">制卡与库存</button>
+        <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="codes">卡密明细</button>
+        <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="ops">订单与故障</button>
+        <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="shop">店铺与公告</button>
+      </nav>
+      <div class="bar-right">
+        <a class="icon-btn" href="./" style="text-decoration: none; display: inline-flex; align-items: center;">返回前台</a>
+        <button type="button" class="icon-btn" id="btn-admin-logout" hidden>锁定退出</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="admin-shell">
+    <!-- 密钥验证门禁 -->
+    <section id="admin-gate" class="surface-block admin-login-card">
+      <h1 class="page-title">验证站长管理密钥</h1>
+      <p class="section-desc">用于闲鱼/淘宝卡密批量生成、导出、退款作废、扫码核销与故障工单管理。</p>
+      <div id="gate-feedback" class="feedback-banner" hidden></div>
+      <form id="admin-login-form">
+        <div class="field">
+          <label for="admin-secret-input">站长密钥（UNIPUS_ADMIN_SECRET）</label>
+          <input type="password" id="admin-secret-input" required placeholder="输入站长管理密钥" autocomplete="current-password">
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn-primary" id="btn-admin-unlock">进入管理台</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- 管理台主视图 -->
+    <div id="admin-app" hidden>
+      <div id="admin-toast" class="feedback-banner" role="status" aria-live="polite" hidden></div>
+
+      <!-- 面板 1：批量制卡与库存 -->
+      <section id="apanel-mint" class="admin-panel">
+        <div class="stat-grid" id="stat-grid"></div>
+
+        <div class="surface-block admin-section">
+          <h2 class="section-title" style="margin-bottom: 6px;">一键批量制卡（闲鱼 / 淘宝自动发货）</h2>
+          <p class="section-desc">自动剔除易混淆字符（0 / O / 1 / I），生成后支持一键复制「一行一码」或下载 .txt 直接导入闲鱼管家 / 阿奇索 / 淘宝自动发货。</p>
+
+          <div class="preset-row">
+            <button type="button" class="btn-tonal btn-sm btn-preset" data-credits="1" data-prefix="XY1" data-plan="单单元卡密（1 单元）" data-note="闲鱼-单单元¥0.25">单单元卡（1 单元 · ¥0.25）</button>
+            <button type="button" class="btn-tonal btn-sm btn-preset" data-credits="4" data-prefix="XY4" data-plan="半本套餐卡密（4 单元）" data-note="闲鱼-4单元包">半本卡（4 单元）</button>
+            <button type="button" class="btn-tonal btn-sm btn-preset" data-credits="8" data-prefix="XY8" data-plan="整本教材卡密（8 单元）" data-note="闲鱼-整本¥0.99">整本教材卡（8 单元 · ¥0.99）</button>
+            <button type="button" class="btn-tonal btn-sm btn-preset" data-credits="16" data-prefix="XY16" data-plan="双书学期卡密（16 单元）" data-note="闲鱼-双书学期卡">双书学期卡（16 单元）</button>
+          </div>
+
+          <form id="mint-form">
+            <div class="mint-grid">
+              <div class="field">
+                <label for="m-credits">单张面值（单元数）</label>
+                <input type="number" id="m-credits" min="1" max="500" value="8" required>
+              </div>
+              <div class="field">
+                <label for="m-count">生成张数（1–500）</label>
+                <input type="number" id="m-count" min="1" max="500" value="20" required>
+              </div>
+              <div class="field">
+                <label for="m-prefix">卡密前缀（区分 SKU）</label>
+                <input type="text" id="m-prefix" maxlength="6" value="XY8" placeholder="如 XY8 / TB1">
+              </div>
+              <div class="field">
+                <label for="m-note">批次备注（渠道/上架批次）</label>
+                <input type="text" id="m-note" value="闲鱼-整本¥0.99" placeholder="如 闲鱼第1批">
+              </div>
+            </div>
+            <div class="field">
+              <label for="m-plan">兑换显示名称（买家兑换后订单记录显示）</label>
+              <input type="text" id="m-plan" value="整本教材卡密（8 单元）" placeholder="如 整本教材卡密（8 单元）">
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn-primary" id="btn-mint-submit">立即生成卡密批次</button>
+            </div>
+          </form>
+
+          <div id="mint-result-wrap" style="margin-top: 20px;" hidden>
+            <div class="block-head" style="margin-bottom: 8px;">
+              <strong id="mint-result-title">本次生成的纯卡密（一行一码）</strong>
+              <div style="display: inline-flex; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn-tonal btn-sm" id="btn-copy-minted">复制全部卡密</button>
+                <button type="button" class="icon-btn" id="btn-dl-minted">下载 .txt（自动发货用）</button>
+                <button type="button" class="icon-btn" id="btn-copy-template">复制闲鱼自动发货话术</button>
+              </div>
+            </div>
+            <textarea id="mint-output" class="export-box" readonly></textarea>
+          </div>
+        </div>
+
+        <div class="surface-block">
+          <div class="block-head">
+            <h2 class="section-title">最近制卡批次</h2>
+            <button type="button" class="btn-tonal btn-sm" id="btn-refresh-admin">刷新数据</button>
+          </div>
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>批次号</th>
+                  <th>面值与备注</th>
+                  <th>未用 / 已用 / 作废</th>
+                  <th>时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="batches-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 面板 2：卡密明细与退款作废 -->
+      <section id="apanel-codes" class="admin-panel" hidden>
+        <div class="surface-block">
+          <h2 class="section-title" style="margin-bottom: 12px;">卡密明细检索与退款作废</h2>
+          <div class="toolbar-row">
+            <select id="filter-status">
+              <option value="">全部状态</option>
+              <option value="unused">未使用（库存中）</option>
+              <option value="used">已兑换</option>
+              <option value="revoked">已作废</option>
+            </select>
+            <select id="filter-batch">
+              <option value="">全部批次</option>
+            </select>
+            <input type="search" id="filter-q" placeholder="搜索卡密 / 批次 / 备注">
+            <button type="button" class="btn-tonal btn-sm" id="btn-filter-go">筛选</button>
+            <button type="button" class="icon-btn" id="btn-export-filtered">导出当前条件未用 .txt</button>
+          </div>
+          <div class="table-wrapper" style="max-block-size: 62vh;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>卡密</th>
+                  <th>面值 / 批次</th>
+                  <th>状态</th>
+                  <th>使用者 / 时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="codes-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 面板 3：扫码订单核销与故障工单 -->
+      <section id="apanel-ops" class="admin-panel" hidden>
+        <div class="surface-block admin-section">
+          <h2 class="section-title" style="margin-bottom: 12px;">扫码待核销订单</h2>
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>订单号</th>
+                  <th>用户与套餐</th>
+                  <th>金额 / 额度</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="admin-orders-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="surface-block">
+          <h2 class="section-title" style="margin-bottom: 12px;">用户故障上报工单</h2>
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>编号与类型</th>
+                  <th>用户 / 关联单号</th>
+                  <th>故障描述</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="admin-reports-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 面板 4：闲鱼/淘宝店铺入口与站点公告 -->
+      <section id="apanel-shop" class="admin-panel" hidden>
+        <div class="surface-block admin-section">
+          <h2 class="section-title" style="margin-bottom: 6px;">闲鱼 / 淘宝商品直达链接</h2>
+          <p class="section-desc">上架闲鱼或淘宝后，把商品链接填在这里，前台充值页就会自动显示「闲鱼自动发货购卡 / 淘宝购卡」直达按钮。</p>
+          <form id="shop-form">
+            <div class="field">
+              <label for="shop-xianyu">闲鱼商品 / 主页链接（留空则不显示按钮）</label>
+              <input type="text" id="shop-xianyu" placeholder="例如 https://m.tb.cn/...">
+            </div>
+            <div class="field">
+              <label for="shop-taobao">淘宝商品 / 店铺链接（留空则不显示按钮）</label>
+              <input type="text" id="shop-taobao" placeholder="例如 https://item.taobao.com/...">
+            </div>
+            <div class="field">
+              <label for="shop-note">卡密区引导文案</label>
+              <input type="text" id="shop-note" placeholder="如 支持在闲鱼 / 淘宝购卡（24 小时自动发货）...">
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn-primary">保存店铺链接</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="surface-block">
+          <h2 class="section-title" style="margin-bottom: 12px;">发布站点公告</h2>
+          <form id="notice-form" style="margin-bottom: 18px;">
+            <div class="field-row">
+              <div class="field">
+                <label for="n-title">公告标题</label>
+                <input type="text" id="n-title" required placeholder="例如 闲鱼 24 小时自动发货卡密已上线">
+              </div>
+              <div class="field">
+                <label for="n-level">公告级别</label>
+                <select id="n-level">
+                  <option value="info">站点公告（蓝）</option>
+                  <option value="ok">功能更新（绿）</option>
+                  <option value="warn">重要通知（黄）</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="n-body">公告正文</label>
+              <textarea id="n-body" rows="3" required placeholder="输入公告正文内容" style="width: 100%; font: inherit; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--text);"></textarea>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn-primary">发布公告</button>
+            </div>
+          </form>
+          <div id="admin-notices-list"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="./admin.js" defer></script>
+</body>
+</html>

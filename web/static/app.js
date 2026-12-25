@@ -1134,7 +1134,23 @@
       emailLink.hidden = true;
     }
 
-    // 3. 充值页推广广告位
+    // 3. 闲鱼 / 淘宝自动发货店铺入口
+    const shop = siteInfoCache.shop || {};
+    if (shop.note && $('shop-guide-note')) $('shop-guide-note').textContent = shop.note;
+    const shopRow = $('shop-links-row');
+    if (shopRow) {
+      const links = [];
+      if (shop.xianyu_url) {
+        links.push(`<a class="btn-tonal btn-sm promo-link" href="${esc(shop.xianyu_url)}" target="_blank" rel="noopener noreferrer">前往闲鱼自动发货购卡</a>`);
+      }
+      if (shop.taobao_url) {
+        links.push(`<a class="btn-tonal btn-sm promo-link" href="${esc(shop.taobao_url)}" target="_blank" rel="noopener noreferrer">前往淘宝购卡</a>`);
+      }
+      shopRow.innerHTML = links.join('');
+      shopRow.hidden = links.length === 0;
+    }
+
+    // 4. 充值页推广广告位
     const promos = siteInfoCache.promos || [];
     const promoSec = $('promo-section');
     const promoGrid = $('promo-grid');
@@ -1242,7 +1258,18 @@
   $('btn-billing-contact').addEventListener('click', openContactModal);
   $('btn-promo-contact').addEventListener('click', openContactModal);
 
-  // 启动加载
+  // 启动加载（支持 ?code=XXXX 自动跳充值页预填卡密，便于闲鱼/淘宝自动发货放直达链接）
+  const urlParams = new URLSearchParams(window.location.search);
+  const presetCode = (urlParams.get('code') || '').trim();
+  const presetTab = (urlParams.get('tab') || '').trim();
+  if (presetCode) {
+    switchTab('billing');
+    $('redeem-code').value = presetCode.toUpperCase();
+    showBanner($('redeem-feedback'), `已自动填入卡密 ${presetCode.toUpperCase()}，登录账号后点击「立即兑换卡密」即可 0 秒到账！`, 'info');
+  } else if (presetTab && panels[presetTab]) {
+    switchTab(presetTab);
+  }
+
   loadHealth();
   loadSiteInfo();
   loadBooksDatalist();
