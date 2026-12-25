@@ -103,6 +103,9 @@ _CIRCLED = {"①": 1, "②": 2, "③": 3, "④": 4, "⑤": 5, "⑥": 6, "⑦": 7
 _INLINE_PAIR_RE = re.compile(r"(?:^|\s)(\d+)\s*[.)、]\s*([^\d\n][^\n]*?)(?=(?:\s+\d+\s*[.)、])|$)")
 _RANGE_CHOICE_RE = re.compile(r"\b(\d+)\s*[-–—~]\s*(\d+)\s*[：:]\s*([A-Za-z]{2,20})\b")
 _CHOICE_LETTER_RE = re.compile(r"^([A-Za-z](?:\s*[,，/]\s*[A-Za-z])*)\b")
+_MULTI_COMPACT_RE = re.compile(r"^([A-H]{2,6})(?:\s|$|[,;.)（(])")
+_TF_TRUE_RE = re.compile(r"^(?:T|TRUE|YES|Y|√|✓|正确|对)(?:\b|[\s（(.:：，,]|$)", re.I)
+_TF_FALSE_RE = re.compile(r"^(?:F|FALSE|NO|N|×|✗|✘|错误|错)(?:\b|[\s（(.:：，,]|$)", re.I)
 
 
 def _norm_space(s: str) -> str:
@@ -206,16 +209,36 @@ def _clean_blank_answer(ans: str, word_bank: list) -> str:
 
 
 def _clean_choice_answer(ans: str, options: list) -> str:
-    """将知识库条目规范为选择题选项字母；若知识库写的是选项文本则按选项内容匹配。"""
+    """将知识库条目规范为选择题选项字母；支持多选紧凑串(AC)、T/F↔A(True)/B(False)映射与选项正文匹配。"""
     s = ans.strip()
-    avail = {o.get("key", "").strip().upper(): o.get("text", "") for o in (options or []) if o.get("key")}
+    avail = {o.get("key", "").strip().upper(): (o.get("text") or "").strip() for o in (options or []) if o.get("key")}
+
+    # 1) 紧凑多选字母串（如 "AC" / "ABD"，且每个字母都在可用选项中且无重复）
+    mm = _MULTI_COMPACT_RE.match(s)
+    if mm and avail:
+        letters = list(mm.group(1))
+        if len(letters) == len(set(letters)) and all(ch in avail for ch in letters):
+            return ", ".join(letters)
+
+    # 2) 标准单选 / 分隔多选字母（如 "A"、"A, C"、"F (explanation)"）
     m = _CHOICE_LETTER_RE.match(s)
     if m:
         cand = re.sub(r"\s+", "", m.group(1).upper()).replace("，", ",").replace("/", ",")
         parts = cand.split(",")
         if not avail or all(p in avail for p in parts):
             return ", ".join(parts) if len(parts) > 1 else parts[0]
-    # 按选项正文做包含/词重叠匹配
+
+    # 3) 判断题语义映射：T/True/√ ↔ F/False/× 自动对齐 T/F 或 A(True)/B(False) 等选项键
+    if avail and len(avail) == 2:
+        is_true = bool(_TF_TRUE_RE.match(s))
+        is_false = bool(_TF_FALSE_RE.match(s))
+        if is_true ^ is_false:
+            target_re = _TF_TRUE_RE if is_true else _TF_FALSE_RE
+            for k, txt in avail.items():
+                if target_re.match(k) or (txt and target_re.match(txt)):
+                    return k
+
+    # 4) 按选项正文做包含/词重叠匹配
     if avail:
         s_toks = set(kb_rag.tokenize(s))
         best_k, best_score = "", 0.0
@@ -367,7 +390,7 @@ def infer_book_and_unit_from_url(url: str):
 
 
 def solve_extracted_page(conn, page_data: dict, book: str = "", series: str = "",
-                         unit=None, top: int = 5) -> dict:
+                         unit=None, top: int = 8) -> dict:
     """核心纯本地求解：提取结果 JSON → RAG 检索 → 候选块打分与答案映射 → 审核单对象。"""
     url = page_data.get("url", "")
     url_book, url_unit = infer_book_and_unit_from_url(url)
@@ -750,6 +773,70 @@ SELF_TEST_CASES = [
         },
         "expect_conf": "LOW",
         "expect_first": "",
+    },
+    {
+        "name": "新标准三版视听说3 U1 判断题（T/F 选项键 + 含 False 订正句剥离）",
+        "book": "新标准大学英语 视听说教程3",
+        "unit": 1,
+        "page": {
+            "url": "",
+            "section": "Inside view · Conversation 1 · Reference answers",
+            "directions": "Check the true statements and correct the false ones.",
+            "wordBank": [],
+            "questions": [
+                {"index": i, "type": "choice", "no": str(i + 1), "stem": "Janet Andy London New York website",
+                 "options": [{"key": "T", "text": "True"}, {"key": "F", "text": "False"}]}
+                for i in range(5)
+            ],
+        },
+        "expect_conf": "HIGH",
+        "expect_first": "T",
+    },
+    {
+        "name": "新标准三版视听说3 U1 判断题（U校园 A:True/B:False 语义映射）",
+        "book": "新标准大学英语 视听说教程3",
+        "unit": 1,
+        "page": {
+            "url": "",
+            "section": "Inside view · Conversation 1 · Reference answers",
+            "directions": "Decide whether the statements are true or false.",
+            "wordBank": [],
+            "questions": [
+                {"index": i, "type": "choice", "no": str(i + 1), "stem": "Janet Andy London New York website",
+                 "options": [{"key": "A", "text": "True"}, {"key": "B", "text": "False"}]}
+                for i in range(5)
+            ],
+        },
+        "expect_conf": "HIGH",
+        "expect_first": "A",
+    },
+    {
+        "name": "新一代综合1（提高篇）U1 Words and expressions 选词填空",
+        "book": "新一代大学英语 综合教程1（提高篇）",
+        "unit": 1,
+        "page": {
+            "url": "",
+            "section": "iExplore 1 · Words and expressions",
+            "directions": "Fill in the blanks with the words given below.",
+            "wordBank": ["tremendous", "frightened", "deserves", "dominated", "complicated", "educational", "supervision", "evolve"],
+            "questions": [{"index": i, "type": "blank", "no": str(i + 1), "context": f"{i+1}. ___"} for i in range(8)],
+        },
+        "expect_conf": "HIGH",
+        "expect_first": "tremendous",
+    },
+    {
+        "name": "新一代综合2（提高篇）U1 Translation 段落翻译",
+        "book": "新一代大学英语 综合教程2（提高篇）",
+        "unit": 1,
+        "page": {
+            "url": "",
+            "section": "Translation",
+            "directions": "Translate the paragraph into Chinese.",
+            "wordBank": [],
+            "questions": [{"index": 0, "type": "essay", "no": "1", "context": "在社交媒体时代 社交网络 微信 微博"}],
+        },
+        "expect_conf": "HIGH",
+        "expect_first": "在社交媒体时代",
     },
 ]
 
