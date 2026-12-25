@@ -1028,11 +1028,35 @@
     }
   });
 
-  // ---------------- 13. 站点公告、站长联系方式与充值页推广位 ----------------
-  const NOTICE_LEVEL_LABEL = { info: '站点公告', ok: '功能更新', warn: '重要通知' };
+  // ---------------- 13. 铃铛公告弹窗（未读/新消息自动弹出）、站长联系与知识库上下广告位 ----------------
+  const NOTICE_READ_KEY = 'unipus_read_notice_id';
+  let lastPopupNoticeId = 0;
+
+  function getReadNoticeId() {
+    try { return Number(localStorage.getItem(NOTICE_READ_KEY) || 0) || 0; } catch { return 0; }
+  }
+
+  function setReadNoticeId(id) {
+    try { localStorage.setItem(NOTICE_READ_KEY, String(id)); } catch {}
+    updateBellDot();
+  }
+
+  function getLatestNoticeId() {
+    const list = siteInfoCache.announcements || [];
+    return list.length ? Math.max(...list.map((n) => Number(n.id) || 0)) : 0;
+  }
+
+  function updateBellDot() {
+    const latest = getLatestNoticeId();
+    const unread = latest > getReadNoticeId();
+    const dot = $('bell-dot');
+    if (dot) dot.hidden = !unread;
+  }
 
   function openNoticesModal() {
     const list = siteInfoCache.announcements || [];
+    const latest = getLatestNoticeId();
+    const unread = latest > getReadNoticeId();
     const html = list.length
       ? list.map((n) => `
           <article class="notice-card">
@@ -1042,9 +1066,18 @@
             </div>
             <p class="notice-card-body">${esc(n.content)}</p>
           </article>
-        `).join('')
+        `).join('') + `
+          <div class="notice-modal-footer">
+            <span class="hint">${unread ? '点击右侧确认后，本次公告将标记为已读（有新公告时会自动再次提醒）。' : '你已阅读全部最新公告，随时可点击顶栏小铃铛回顾。'}</span>
+            <button type="button" class="btn-primary" id="btn-mark-notice-read">${unread ? '我已阅读并知晓' : '关闭'}</button>
+          </div>
+        `
       : '<p style="color: var(--text-muted);">当前暂无公告。</p>';
-    openModal('站点公告', html);
+    openModal('站点公告与用户须知', html);
+    $('btn-mark-notice-read')?.addEventListener('click', () => {
+      if (latest > 0) setReadNoticeId(latest);
+      detailDialog.close();
+    });
   }
 
   function openContactModal() {
@@ -1103,24 +1136,49 @@
     });
   }
 
-  function renderSiteInfo(info) {
+  function renderKbPromoBanner(container, p) {
+    if (!container) return;
+    if (!p) {
+      container.hidden = true;
+      container.innerHTML = '';
+      return;
+    }
+    const hasUrl = Boolean((p.url || '').trim());
+    const actionHtml = hasUrl
+      ? `<a class="btn-tonal btn-sm promo-link" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer sponsored">${esc(p.cta || '了解详情')}</a>`
+      : `<button type="button" class="btn-tonal btn-sm btn-promo-inquire">${esc(p.cta || '商务合作咨询')}</button>`;
+    container.hidden = false;
+    container.innerHTML = `
+      <div class="kb-promo-banner ${hasUrl ? 'has-url' : ''}">
+        <div class="kb-promo-copy">
+          <div class="kb-promo-meta">
+            <span class="promo-badge">${esc(p.badge || '合作推广')}</span>
+            <span class="promo-slot-id">展位 #${esc(p.slot)}</span>
+          </div>
+          <div class="promo-title">${esc(p.title)}</div>
+          <p class="promo-desc">${esc(p.desc)}</p>
+        </div>
+        <div class="kb-promo-actions">
+          ${actionHtml}
+        </div>
+      </div>
+    `;
+    container.querySelector('.btn-promo-inquire')?.addEventListener('click', openContactModal);
+  }
+
+  function renderSiteInfo(info, allowAutoPopup = true) {
     siteInfoCache = info || { announcements: [], contact: {}, promos: [] };
 
-    // 1. 顶部最新公告条
-    const notices = siteInfoCache.announcements || [];
-    const bar = $('notice-bar');
-    if (notices.length) {
-      const top = notices[0];
-      let dismissedId = '';
-      try { dismissedId = localStorage.getItem('unipus_dismissed_notice') || ''; } catch {}
-      bar.className = `notice-bar is-${top.level || 'info'}`;
-      $('notice-tag').textContent = NOTICE_LEVEL_LABEL[top.level] || '公告';
-      $('notice-title').textContent = top.title || '';
-      $('notice-snippet').textContent = top.content || '';
-      bar.dataset.noticeId = String(top.id);
-      bar.hidden = String(top.id) === dismissedId;
-    } else {
-      bar.hidden = true;
+    // 1. 铃铛未读红点 + 未读/新公告自动弹窗
+    updateBellDot();
+    const latest = getLatestNoticeId();
+    const unread = latest > getReadNoticeId();
+    if (allowAutoPopup && unread && latest > lastPopupNoticeId) {
+      const anyModalOpen = detailDialog.open || authDialog.open || reportDialog.open;
+      if (!anyModalOpen) {
+        lastPopupNoticeId = latest;
+        openNoticesModal();
+      }
     }
 
     // 2. 页脚邮箱快捷显示
@@ -1150,43 +1208,19 @@
       shopRow.hidden = links.length === 0;
     }
 
-    // 4. 充值页推广广告位
+    // 4. 知识库秒查页上下夹心推广广告位（Slot 1 在上，Slot 2 在下）
     const promos = siteInfoCache.promos || [];
-    const promoSec = $('promo-section');
-    const promoGrid = $('promo-grid');
-    if (!promos.length) {
-      promoSec.hidden = true;
-      return;
-    }
-    promoSec.hidden = false;
-    promoGrid.innerHTML = promos.map((p) => {
-      const hasUrl = Boolean((p.url || '').trim());
-      const actionHtml = hasUrl
-        ? `<a class="btn-tonal btn-sm promo-link" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer sponsored">${esc(p.cta || '了解详情')}</a>`
-        : `<button type="button" class="btn-tonal btn-sm btn-promo-inquire">${esc(p.cta || '商务合作咨询')}</button>`;
-      return `
-        <article class="promo-card ${hasUrl ? 'has-url' : ''}">
-          <div class="promo-head">
-            <span class="promo-badge">${esc(p.badge || '合作推广')}</span>
-            <span class="promo-slot-id">展位 #${esc(p.slot)}</span>
-          </div>
-          <div class="promo-title">${esc(p.title)}</div>
-          <p class="promo-desc">${esc(p.desc)}</p>
-          <div class="promo-foot">${actionHtml}</div>
-        </article>
-      `;
-    }).join('');
-
-    promoGrid.querySelectorAll('.btn-promo-inquire').forEach((btn) => {
-      btn.addEventListener('click', openContactModal);
-    });
+    const slot1 = promos.find((x) => Number(x.slot) === 1) || promos[0] || null;
+    const slot2 = promos.find((x) => Number(x.slot) === 2) || (promos.length > 1 ? promos[1] : null);
+    renderKbPromoBanner($('kb-promo-top'), slot1);
+    renderKbPromoBanner($('kb-promo-bottom'), slot2);
   }
 
-  async function loadSiteInfo() {
+  async function loadSiteInfo(allowAutoPopup = true) {
     try {
       const r = await fetch('./api/site/info');
       const d = await r.json();
-      if (d.ok) renderSiteInfo(d);
+      if (d.ok) renderSiteInfo(d, allowAutoPopup);
     } catch {}
   }
 
@@ -1247,16 +1281,10 @@
 
   $('btn-monitor-report').addEventListener('click', () => openReportModal('任务执行失败 / 报错', activeJobId || ''));
   $('btn-footer-report').addEventListener('click', () => openReportModal());
-  $('btn-open-notices').addEventListener('click', openNoticesModal);
+  $('btn-bell-notices').addEventListener('click', openNoticesModal);
   $('btn-footer-notices').addEventListener('click', openNoticesModal);
-  $('btn-dismiss-notice').addEventListener('click', () => {
-    const nid = $('notice-bar').dataset.noticeId || '';
-    try { if (nid) localStorage.setItem('unipus_dismissed_notice', nid); } catch {}
-    $('notice-bar').hidden = true;
-  });
   $('btn-footer-contact').addEventListener('click', openContactModal);
   $('btn-billing-contact').addEventListener('click', openContactModal);
-  $('btn-promo-contact').addEventListener('click', openContactModal);
 
   // 启动加载（支持 ?code=XXXX 自动跳充值页预填卡密，便于闲鱼/淘宝自动发货放直达链接）
   const urlParams = new URLSearchParams(window.location.search);
@@ -1271,9 +1299,11 @@
   }
 
   loadHealth();
-  loadSiteInfo();
+  loadSiteInfo(true);
   loadBooksDatalist();
   loadBillingPlans();
   refreshMe();
   setInterval(loadHealth, 15000);
+  // 每 45 秒静默轮询公告，有新消息时自动弹出提醒
+  setInterval(() => loadSiteInfo(true), 45000);
 })();

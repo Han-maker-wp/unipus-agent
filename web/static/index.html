@@ -34,22 +34,34 @@
         <button type="button" class="nav-tab" role="tab" id="tab-billing" aria-selected="false" aria-controls="panel-billing" data-tab="billing">额度与充值</button>
       </nav>
 
-      <div class="bar-right">
+      <div class="bar-utils">
         <div class="bar-meta" id="health-summary" aria-live="polite">
           正在连接题库...
         </div>
 
-        <button type="button" class="theme-toggle" id="btn-theme-toggle" aria-label="切换深色或浅色主题" title="切换深色 / 浅色外观">
-          <svg class="theme-icon icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-          </svg>
-          <svg class="theme-icon icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-          </svg>
-          <span class="theme-label-dark">深色</span>
-          <span class="theme-label-light">浅色</span>
-        </button>
+        <div class="bar-actions">
+          <button type="button" class="bell-btn" id="btn-bell-notices" aria-label="查看站点公告与用户须知" title="站点公告与用户须知">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span class="bell-dot" id="bell-dot" hidden></span>
+          </button>
 
+          <button type="button" class="theme-toggle" id="btn-theme-toggle" aria-label="切换深色或浅色主题" title="切换深色 / 浅色外观">
+            <svg class="theme-icon icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+            <svg class="theme-icon icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+            </svg>
+            <span class="theme-label-dark">深色</span>
+            <span class="theme-label-light">浅色</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="bar-auth">
         <div class="auth-bar" id="auth-guest-zone">
           <button type="button" class="btn-auth-primary" id="btn-open-auth">登录 / 注册</button>
         </div>
@@ -62,19 +74,6 @@
   </header>
 
   <main class="shell" id="workspace">
-    <!-- ==================== 顶部站点公告栏（有新公告自动展示） ==================== -->
-    <aside class="notice-bar is-info" id="notice-bar" aria-label="站点公告" hidden>
-      <div class="notice-main">
-        <span class="notice-tag" id="notice-tag">公告</span>
-        <span class="notice-title" id="notice-title"></span>
-        <span class="notice-snippet" id="notice-snippet"></span>
-      </div>
-      <div class="notice-actions">
-        <button type="button" class="link-btn" id="btn-open-notices">查看详情</button>
-        <button type="button" class="icon-btn notice-close" id="btn-dismiss-notice" aria-label="暂时收起本条公告">收起</button>
-      </div>
-    </aside>
-
     <!-- ==================== 面板 1：自动任务工作台 ==================== -->
     <section id="panel-run" role="tabpanel" aria-labelledby="tab-run" class="panel">
       <div class="workspace-grid">
@@ -311,8 +310,11 @@
       </div>
     </section>
 
-    <!-- ==================== 面板 2：本地 58 本书 RAG 秒查（游客免费可用） ==================== -->
+    <!-- ==================== 面板 2：本地 58 本书 RAG 秒查（游客免费可用 · 上下夹心双推广位） ==================== -->
     <section id="panel-kb" role="tabpanel" aria-labelledby="tab-kb" class="panel" hidden>
+      <!-- 顶部广告位 #1 -->
+      <aside id="kb-promo-top" class="kb-promo-slot" aria-label="顶部推荐推广位" hidden></aside>
+
       <div class="surface-block kb-container">
         <h1 class="page-title">本地知识库毫秒级检索</h1>
         <p class="section-desc">游客与注册用户均可免费无限次查询本地 58 本外研社常用教材题库索引。</p>
@@ -350,6 +352,9 @@
         <div id="kb-meta" class="kb-meta" role="status" aria-live="polite"></div>
         <div id="kb-results" class="kb-results"></div>
       </div>
+
+      <!-- 底部广告位 #2 -->
+      <aside id="kb-promo-bottom" class="kb-promo-slot" aria-label="底部推荐推广位" hidden></aside>
     </section>
 
     <!-- ==================== 面板 3：额度与充值中心 ==================== -->
@@ -456,18 +461,6 @@
           <ul class="channel-list" id="channel-list"></ul>
         </div>
       </div>
-
-      <!-- 充值页预留推广广告位 -->
-      <section class="surface-block promo-band" id="promo-section" aria-labelledby="promo-heading" hidden>
-        <div class="block-head" style="margin-bottom: 12px;">
-          <div>
-            <h2 class="section-title" id="promo-heading">精选推荐与推广位</h2>
-            <p class="hint" style="margin-top: 2px;">充值页专属合作展示区，支持校园工具、学习资料与精选服务投放。</p>
-          </div>
-          <button type="button" class="link-btn" id="btn-promo-contact">投放 / 商务合作</button>
-        </div>
-        <div class="promo-grid" id="promo-grid"></div>
-      </section>
     </section>
   </main>
 
