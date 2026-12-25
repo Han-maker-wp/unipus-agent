@@ -111,7 +111,12 @@ async function handle(cmd, q, body) {
     case "courses": {
       const p = await goto(COURSE_MGMT);
       if (p.url().includes("sso.unipus.cn")) return { loggedIn: false, url: p.url() };
-      await sleep(jitter(1500));
+      for (let i = 0; i < 24; i++) {
+        const cnt = await p.evaluate(() => document.querySelectorAll(".ant-card").length).catch(() => 0);
+        if (cnt > 0) break;
+        await sleep(500);
+      }
+      await sleep(jitter(600));
       return { loggedIn: true, data: await p.evaluate(scriptFn("list_courses.js")) };
     }
     case "open-course": {
