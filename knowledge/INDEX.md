@@ -223,7 +223,7 @@
 | --- | --- | --- | --- |
 | 现代大学英语 精读1答案（第三版） | ✅ 源为教师用书，Unit 1-12 全转录（含练习答案） | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247502473&idx=1&sn=ba0b1b59569c43f8d967eb33cdd05a48&scene=21) | [现代大学英语 精读1（第三版）教师用书](./现代大学英语/现代大学英语 精读1（第三版）教师用书.md) |
 | 现代大学英语 精读2答案（第三版） | ✅ 源为教师用书，Unit 1-12 全转录（含练习答案） | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247502473&idx=2&sn=b26bcc853d8812be80f03efaf3079880&scene=21) | [现代大学英语 精读2（第三版）教师用书](./现代大学英语/现代大学英语 精读2（第三版）教师用书.md) |
-| 现代大学英语 精读3答案（第三版） | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247502473&idx=3&sn=a57c42a5b4d2549180eaae9fb1df114b&scene=21) | [现代大学英语 精读3（第三版）](./现代大学英语/现代大学英语 精读3（第三版）.md) |
+| 现代大学英语 精读3答案（第三版） | ✅ 源为教师用书，Unit 1-12 全转录（含练习答案，HEEP 官方原生 PDF，2026-12-25） | [HEEP 官方教师用书](https://heep.fltrp.com/book/support/bookinfo?id=3683) · [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247502473&idx=3&sn=a57c42a5b4d2549180eaae9fb1df114b&scene=21) | [现代大学英语 精读3（第三版）教师用书](./现代大学英语/现代大学英语 精读3（第三版）教师用书.md) |
 | 现代大学英语 精读4答案（第三版） | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247502473&idx=4&sn=c8ab32f37cfe215758b245a571d2014d&scene=21) | [现代大学英语 精读4（第三版）](./现代大学英语/现代大学英语 精读4（第三版）.md) |
 | 现代大学英语 精读5答案（第三版） | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247502473&idx=5&sn=0eda7f888d98afbef01550bbe5f96053&scene=21) | [现代大学英语 精读5（第三版）](./现代大学英语/现代大学英语 精读5（第三版）.md) |
 | 现代大学英语 精读6答案（第三版） | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247502473&idx=6&sn=03f45749ca9d004a99d879c361dc9edf&scene=21) | [现代大学英语 精读6（第三版）](./现代大学英语/现代大学英语 精读6（第三版）.md) |
