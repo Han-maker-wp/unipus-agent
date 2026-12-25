@@ -52,7 +52,7 @@ HUMAN_TASK_RE = re.compile(
     r"Design a poster|Give a presentation|Unit project|Speaking out|Present ideas)",
     re.I,
 )
-RISK_TEXT_RE = re.compile(r"(拖动滑块|验证码|安全验证|操作过于频繁|异常行为|请稍后再试)")
+RISK_TEXT_RE = re.compile(r"(拖动滑块|验证码|安全验证|操作过于频繁|异常行为|请稍后再试|Login failed out of limit|Forbidden)", re.I)
 
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -89,9 +89,11 @@ class DriveClient:
     def evaljs(self, js: str, timeout: int = 60):
         return self.call("eval", body={"js": js}, timeout=timeout).get("result")
 
+    def extract_raw(self) -> dict:
+        return self.call("extract", timeout=90)
+
     def extract(self) -> dict:
-        r = self.call("extract", timeout=90)
-        return r.get("data") or {}
+        return self.extract_raw().get("data") or {}
 
 
 # ---------------------------------------------------------------- 答案解析器
@@ -254,6 +256,19 @@ def match_answers_to_questions(chunk: dict, questions: list, word_bank: list):
     # 特殊情况：页面仅 1 道 essay（翻译/写作）且知识库是整段译文/范文
     if q_count == 1 and questions[0].get("type") == "essay":
         q0 = questions[0]
+        # 关键防误配：如果知识库块里是 2 道以上编号小题（如 "1. ... 2. ... 3. ..." 的 Translation skills），
+        # 绝不能把多道小题拼成单篇段落翻译标成 HIGH！
+        if len(numbered) >= 2:
+            ans = _extract_essay_body(body)
+            mapped.append({
+                "index": q0["index"],
+                "no": q0.get("no", "1"),
+                "type": "essay",
+                "answer": ans,
+                "confidence": "LOW",
+            })
+            reasons.append(f"知识库块含 {len(numbered)} 条编号小题，疑似非单篇段落翻译（降级 LOW）")
+            return mapped, 0.5, "LOW", reasons
         ans = numbered.get(1) if len(numbered) == 1 else _extract_essay_body(body)
         ok = bool(ans and len(ans) >= 15)
         mapped.append({
@@ -360,6 +375,16 @@ def solve_extracted_page(conn, page_data: dict, book: str = "", series: str = ""
     eff_unit = unit if unit is not None else url_unit
 
     section = (page_data.get("section") or "").strip()
+    # 安全护栏：若页面小节明确带单元前缀（如 "3-4 Read and understand"），且与指定 unit 冲突，立即拦截！
+    sec_u_m = re.match(r"^(\d+)-\d+\b", section)
+    if sec_u_m and unit is not None and int(sec_u_m.group(1)) != int(unit):
+        return {
+            "ok": False, "elapsed_ms": 0.0, "book": eff_book, "unit": eff_unit,
+            "section": section, "query": section, "question_count": len(page_data.get("questions") or []),
+            "hit_rate": 0.0, "confidence": "LOW", "can_auto_submit": False,
+            "reasons": [f"单元号冲突拦截：页面显示「{section}」（Unit {sec_u_m.group(1)}），但目标参数为 Unit {unit}"],
+            "matched_chunk": None, "items": [],
+        }
     directions = (page_data.get("directions") or "").strip()
     word_bank = page_data.get("wordBank") or []
     questions = page_data.get("questions") or []
@@ -466,7 +491,7 @@ NEXT_BTN_JS = (
     "(()=>[...document.querySelectorAll('a,button,div,span')].some("
     "e=>e.children.length===0&&(e.innerText||'').trim()==='下一题'&&e.offsetParent!==null))()"
 )
-PAGE_SNIP_JS = "()=>(document.body.innerText||'').slice(0,1200)"
+PAGE_SNIP_JS = "(()=>(document.body&&document.body.innerText||'').slice(0,1200))()"
 COUNTER_JS = "(()=>{const m=(document.body.innerText||'').match(/(\\d+)\\s*\\/\\s*(\\d+)/);return m?[+m[1],+m[2]]:null;})()"
 AUTO_JS = "(()=>{const a=[...document.querySelectorAll('div.action')].find(e=>/自动播放|暂停自动播放/.test(e.innerText||''));return a?a.innerText.replace(/\\s+/g,'').trim():null;})()"
 AUTO_CLICK_JS = "(()=>{const a=[...document.querySelectorAll('div.action')].find(e=>/^自动播放$/.test((e.innerText||'').trim()));if(!a)return false;a.click();return true;})()"
@@ -526,14 +551,29 @@ def execute_current_page(drive: DriveClient, conn, book: str = "", series: str =
 
     while True:
         step += 1
+        cur_url = drive.evaljs("location.href") or ""
+        if cur_url and not re.search(r"(ucontent|ipub)\.unipus\.cn", cur_url):
+            print(f"⚠️ 当前页面不是 U校园习题页（{cur_url[:80]}），已中止避免误填非作答输入框。", flush=True)
+            return {"status": "not_exercise_page", "url": cur_url, "steps": step_reports}
         page_text = drive.evaljs(PAGE_SNIP_JS) or ""
         if RISK_TEXT_RE.search(page_text):
             print("🛑 检测到风控/验证码提示，立即停手交人工处理！", flush=True)
             return {"status": "risk_stop", "steps": step_reports}
 
-        data = drive.extract()
-        if section_hint and not data.get("section"):
-            data["section"] = section_hint
+        ex = drive.extract_raw()
+        if ex.get("risk"):
+            print(f"🛑 驱动回报风控/限流信号：{ex.get('reason')}，立即停手！", flush=True)
+            return {"status": "risk_stop", "reason": ex.get("reason"), "steps": step_reports}
+        data = ex.get("data") or {}
+        if section_hint:
+            cur_sec = (data.get("section") or "").strip()
+            if not cur_sec:
+                data["section"] = section_hint
+            elif section_hint.lower() not in cur_sec.lower():
+                # 补齐任务子标题（避免只剩父节名导致同节内多个子任务混淆）
+                tail = section_hint.split("·")[-1].strip()
+                if tail and tail.lower() not in cur_sec.lower():
+                    data["section"] = f"{cur_sec} · {tail}"
         qs = data.get("questions") or []
         if not qs:
             if step == 1:
@@ -670,6 +710,34 @@ SELF_TEST_CASES = [
         "expect_first": "许多人",
     },
     {
+        "name": "单元号冲突安全护栏（页面 3-4 但参数指定 Unit 4）",
+        "book": "nce_4_rw_3",
+        "unit": 4,
+        "page": {
+            "url": "https://ucontent.unipus.cn/#/course/nce_4_rw_3/u3",
+            "section": "3-4 Read and understand · Detailed understanding",
+            "directions": "",
+            "wordBank": [],
+            "questions": [{"index": 0, "type": "choice", "no": "1", "options": [{"key": "A", "text": ""}, {"key": "B", "text": ""}]}],
+        },
+        "expect_conf": "LOW",
+        "expect_first": "",
+    },
+    {
+        "name": "理解当代中国2 课程代码自动推断（ljddzgdxyyzhjc2）",
+        "book": "",
+        "unit": None,
+        "page": {
+            "url": "https://ucontent.unipus.cn/_ipublishpc_default/pc.html#/course-v3:xxx+ljddzgdxyyzhjc2+2025/courseware/u5/u5g1",
+            "section": "Language in focus",
+            "directions": "",
+            "wordBank": [],
+            "questions": [{"index": 0, "type": "essay", "no": "1", "context": "Language in focus"}],
+        },
+        "expect_conf": "HIGH",
+        "expect_first": "",
+    },
+    {
         "name": "未收录/不匹配安全闸门（自动拦截提交）",
         "book": "不存在的虚拟教材999",
         "unit": 1,
@@ -752,7 +820,8 @@ def cmd_run_unit(args):
     if not tasks_resp.get("ok"):
         raise SystemExit(f"读取单元任务失败：{tasks_resp}")
     detail_url = args.detail_url or tasks_resp.get("url", "")
-    sections = tasks_resp.get("data") or []
+    raw_data = tasks_resp.get("data") or {}
+    sections = raw_data.get("sections", []) if isinstance(raw_data, dict) else raw_data
 
     state_path = Path(args.state_file)
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
@@ -768,7 +837,9 @@ def cmd_run_unit(args):
             seen_title[title] = nth + 1
             if not args.all_tasks and t.get("tag") != "必修":
                 continue
-            if t.get("state") == "已完成":
+            if t.get("state") == "已锁定":
+                continue
+            if not args.include_done and t.get("state") == "已完成":
                 continue
             if HUMAN_TASK_RE.search(title) or HUMAN_TASK_RE.search(sec_name):
                 continue
@@ -789,7 +860,7 @@ def cmd_run_unit(args):
         if detail_url:
             drive.call("nav", url=detail_url, timeout=90)
             time.sleep(1.2)
-        cr = drive.call("click-row", unit=args.unit, title=item["title"], nth=item["nth"], timeout=120)
+        cr = drive.call("click-row", unit=args.unit, title=item["title"], section=item["section"], nth=item["nth"], timeout=120)
         if not cr.get("ok"):
             print(f"  ❌ 打开任务失败：{cr}", flush=True)
             state[item["key"]] = "navfail"
@@ -846,6 +917,7 @@ def main():
     p2.add_argument("--detail-url", default="", help="教程详情页 URL（优先于 --course-name）")
     p2.add_argument("--course-name", default="", help="课程管理页上的教材名片段（自动点击进入）")
     p2.add_argument("--all-tasks", action="store_true", help="连选修任务一起做（默认仅做必修）")
+    p2.add_argument("--include-done", action="store_true", help="也遍历已完成任务（用于审计/复核已通关课程）")
     p2.add_argument("--only", default="", help="只处理 key 包含此子串的任务")
     p2.add_argument("--limit", type=int, default=0, help="最多处理几个任务（0=不限）")
     p2.add_argument("--fill", action="store_true", help="执行回填（默认只生成审核单）")

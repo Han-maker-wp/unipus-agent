@@ -65,6 +65,7 @@ COURSE_CODE_RULES = [
     (re.compile(r"^nsc_2_rw_(\d+)$", re.I), lambda m: ("新标准大学英语（第二版）", f"新标准大学英语 综合教程{m.group(1)}")),
     (re.compile(r"^nf_rw_(\d+[ab]?)$", re.I), lambda m: ("新未来大学英语", f"新未来大学英语 综合教程{m.group(1).upper()}")),
     (re.compile(r"^mde_rw_(\d+)$", re.I), lambda m: ("现代大学英语", f"现代大学英语 精读{m.group(1)}")),
+    (re.compile(r"^ljddzgdxyyzhjc(\d+)$", re.I), lambda m: ("理解当代中国系列", f"理解当代中国 大学英语综合教程{m.group(1)}")),
 ]
 
 _CN_DIGIT = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,

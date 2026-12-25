@@ -15,10 +15,15 @@
     if (t.startsWith("Directions")) { directions = clean(t); break; }
   }
 
-  // 词库表（banked cloze / 选词填空）
+  // 词库表（banked cloze / 选词填空）：只收短词条（≤40字符、无换行/句号），避免误把阅读大纲表格当词库
   const wordBank = [];
   const table = main.querySelector("table");
-  if (table) for (const td of table.querySelectorAll("td")) { const t = text(td); if (t) wordBank.push(t); }
+  if (table) {
+    for (const td of table.querySelectorAll("td")) {
+      const t = clean(text(td));
+      if (t && t.length <= 40 && !/[。？！\n]/.test(t) && t.split(/\s+/).length <= 5) wordBank.push(t);
+    }
+  }
 
   const questions = [];
   let idx = 0;
@@ -66,15 +71,34 @@
     }
   }
 
+  // 4) 小节名 + 激活子页签（真机校准 2026-12-25：breadcrumb 仅含父节如 "2-14 Read and translate"，
+  //    真实当前任务名在 .pc-header-task-activity 如 "Translating" / "Banked cloze"）
+  const breadcrumb = clean(text(document.querySelector("[class*=breadcrumb] li:last-child"))) || clean(text(main.querySelector("h1, h2")));
+  const activeTab = clean(text(document.querySelector(".pc-header-tab-activity")));
+  const subTab = clean(text(document.querySelector(".pc-header-task-activity")));
+  let fullSection = breadcrumb || activeTab;
+  if (subTab && fullSection && !fullSection.toLowerCase().includes(subTab.toLowerCase())) {
+    fullSection = `${fullSection} · ${subTab}`;
+  } else if (!fullSection && subTab) {
+    fullSection = subTab;
+  }
+
+  const disabledFields = [...main.querySelectorAll('input[type="text"]:disabled, input:not([type]):disabled, textarea:disabled')]
+    .filter((i) => main.contains(i) && i.offsetParent !== null).length;
+
   return {
     url: location.href,
-    section: clean(text(document.querySelector("[class*=breadcrumb] li:last-child"))) || clean(text(main.querySelector("h1, h2"))),
+    section: fullSection,
+    breadcrumb,
+    subTab,
     directions: directions.slice(0, 300),
     wordBank: [...new Set(wordBank)],
     questions,
     radioCount: main.querySelectorAll('input[type="radio"]').length,
     choiceCount: main.querySelectorAll("div[class*=question-common-abs-choice]").length,
     fieldCount: fields.length,
+    disabledFieldCount: disabledFields,
+    isIpub: !!document.querySelector(".editor-question-block, [data-lexical-node-type]"),
     hasSubmit: !!submitBtn,
     extractedAt: new Date().toISOString(),
   };

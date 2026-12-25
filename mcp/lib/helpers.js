@@ -20,11 +20,13 @@ export const scriptFn = (name) => eval(readFileSync(join(SKILL_ROOT, "scripts", 
 export async function persistSessionCookies(context) {
   try {
     const cookies = await context.cookies();
-    if (!cookies.length) return 0;
+    // 仅持久化 uai/sso 门户登录态；勿冻结 ucontent/ipub 临时会话 cookie（重启后复用过期 sessionid 会触发 403/CAS 限流）
+    const target = cookies.filter((c) => !/ucontent\.unipus\.cn|ipub\.unipus\.cn/i.test(c.domain || ""));
+    if (!target.length) return 0;
     const future = Math.floor(Date.now() / 1000) + 86400 * 180;
-    const adjusted = cookies.map((c) => (c.expires > 0 ? c : { ...c, expires: future }));
+    const adjusted = target.map((c) => (c.expires > 0 ? c : { ...c, expires: future }));
     await context.addCookies(adjusted);
-    console.error(`[unipus] 已持久化 ${adjusted.length} 条 cookie`);
+    console.error(`[unipus] 已持久化 ${adjusted.length} 条门户 cookie`);
     return adjusted.length;
   } catch (e) {
     console.error("[unipus] cookie 持久化失败:", e.message);
@@ -42,7 +44,8 @@ export async function persistSessionCookies(context) {
 export async function clickByText(page, textPattern, { exact = true, nth = 0, mode = "ui" } = {}) {
   const tag = "data-unipus-click-" + Date.now() + "-" + Math.floor(Math.random() * 1e6);
   const ok = await page.evaluate(({ textPattern, exact, nth, tag }) => {
-    const re = exact ? null : new RegExp(textPattern);
+    const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = exact ? null : new RegExp(esc(textPattern));
     const text = (el) => (el?.innerText || "").trim();
     const matches = [];
     for (const el of document.body.querySelectorAll("*")) {
@@ -52,13 +55,18 @@ export async function clickByText(page, textPattern, { exact = true, nth = 0, mo
     }
     if (!matches.length) return 0;
     let el = matches[Math.min(nth, matches.length - 1)];
-    // 向上找最近带 onclick 的祖先（文本仍聚焦在目标附近，防止爬到 body 级）
+    // 向上最多爬 6 层，找最近带 onclick 或卡片/按钮容器（不因中间包装 div 无 onclick 而提前 break）
     let target = el;
-    for (let i = 0; i < 5; i++) {
-      const up = target.parentElement;
+    let cur = el;
+    for (let i = 0; i < 6; i++) {
+      const up = cur.parentElement;
       if (!up || up === document.body) break;
-      if (up.onclick && text(up).length <= 300) target = up;
-      else break;
+      const cls = (up.className || "").toString();
+      if ((up.onclick || /\bant-card\b|nodeNameContainer|taskItemContainer|tabItemContainer/.test(cls) || up.tagName === "BUTTON" || up.tagName === "A") && text(up).length <= 300) {
+        target = up;
+        if (up.onclick || /\bant-card\b/.test(cls)) break;
+      }
+      cur = up;
     }
     target.setAttribute(tag, "1");
     return matches.length;
@@ -94,33 +102,72 @@ export async function clickByText(page, textPattern, { exact = true, nth = 0, mo
   return done;
 }
 
-// 点击/导航类跳转可能发生在同页或新页，统一等待并返回目标页
-export async function waitNavigated(context, cur, { prevUrl = cur.url(), ms = 8000 } = {}) {
+// 点击/导航类跳转可能发生在同页或新页，统一等待并返回目标页（通过 existingPages 避免误命中旧标签页）
+export async function waitNavigated(context, cur, { prevUrl = cur.url(), existingPages = null, ms = 10000 } = {}) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     await sleep(500);
-    if (cur.url() !== prevUrl && !cur.url().includes("sso.unipus.cn")) return { page: cur, newTab: false };
-    const extra = context.pages().find((p) => p !== cur && p.url().includes("unipus.cn"));
+    if (cur.url() !== prevUrl && !cur.url().includes("sso.unipus.cn") && !cur.url().includes("cas-auth/login")) {
+      return { page: cur, newTab: false };
+    }
+    const extra = context.pages().find((p) => {
+      if (p === cur) return false;
+      if (existingPages && existingPages.has(p)) return false;
+      const u = p.url();
+      return u.includes("unipus.cn") && !u.includes("sso.unipus.cn") && !u.includes("cas-auth/login");
+    });
     if (extra) return { page: extra, newTab: true };
   }
   return null;
 }
 
-// 切换 Unit 页签（带验证）：切完必须能在目录里看到 `${unit}-数字` 小节号，否则 JS 模式重试。
-// 真机教训（2026-10-07）：UI 点击 Unit 页签可能静默无效（停在原单元），必须验证生效。
+// 切换 Unit 页签（带双重验证）：兼容带「N-M」编号的 ucontent 教材，也兼容无编号的 iPublish 教材（如理解当代中国）。
 export async function switchUnit(page, unit) {
-  const panelHasUnit = () => page.evaluate((u) => {
-    const re = new RegExp(`(^|\\s|\\n)${u}-\\d`);
-    const panel = document.querySelector("[role=tabpanel]") || document.body;
-    return re.test(panel.innerText || "");
+  const isUnitActive = () => page.evaluate((u) => {
+    const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+    const activeTab = document.querySelector("[class*=tabItemContainer][class*=tabActive]");
+    if (activeTab) {
+      const m = clean(activeTab.innerText).match(/Unit\s*(\d+)\b/i);
+      if (m) return Number(m[1]) === Number(u);
+    }
+    const cs = [...document.querySelectorAll("div[class*=courseDetailNodeCollapseContainer]")];
+    const scope = cs.find((c) => c.offsetParent !== null) || cs[0] || document.querySelector("[role=tabpanel]") || document.body;
+    return new RegExp(`(^|\\s|\\n)${u}-\\d`).test(scope.innerText || "");
   }, unit);
-  if (await panelHasUnit()) return { already: true, ok: true };
-  await clickByText(page, `Unit ${unit}`, { exact: true });
-  await sleep(jitter(1200));
-  if (await panelHasUnit()) return { ok: true };
-  await clickByText(page, `Unit ${unit}`, { exact: true, mode: "js" });
-  await sleep(jitter(1500));
-  return { ok: await panelHasUnit() };
+
+  if (await isUnitActive()) return { already: true, ok: true };
+
+  const clickTab = async (useJs) => {
+    const tag = "data-unipus-utab-" + Date.now();
+    const found = await page.evaluate(({ u, tag }) => {
+      const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+      const re = new RegExp(`^Unit\\s*${u}(?:\\b|\\s|$)`, "i");
+      const tabs = [...document.querySelectorAll("[class*=tabItemContainer], [role=tab]")];
+      const hit = tabs.find((t) => t.offsetParent !== null && re.test(clean(t.innerText)));
+      if (!hit) return false;
+      hit.setAttribute(tag, "1");
+      return true;
+    }, { u: unit, tag });
+    if (!found) return false;
+    if (useJs) {
+      await page.evaluate((t) => document.querySelector(`[${t}]`)?.click(), tag).catch(() => {});
+    } else {
+      const loc = page.locator(`[${tag}]`).first();
+      await loc.scrollIntoViewIfNeeded().catch(() => {});
+      await loc.click({ timeout: 3000 }).catch(() => {});
+    }
+    await page.evaluate((t) => document.querySelector(`[${t}]`)?.removeAttribute(t), tag).catch(() => {});
+    return true;
+  };
+
+  for (const useJs of [false, true]) {
+    await clickTab(useJs);
+    for (let i = 0; i < 6; i++) {
+      await sleep(450);
+      if (await isUnitActive()) return { ok: true };
+    }
+  }
+  return { ok: await isUnitActive() };
 }
 
 // courseware 页内容就绪轮询：先关弹窗，再等题目/词库/提交键任一出现（SPA 渲染慢，直取常为空）

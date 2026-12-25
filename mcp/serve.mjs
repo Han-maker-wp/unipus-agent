@@ -84,14 +84,54 @@ async function handle(cmd, q, body) {
     }
     case "open-course": {
       const p = await goto(COURSE_MGMT);
-      await sleep(jitter(800));
+      // 等待课程卡片异步渲染完成（冷启登录后实测可能需 3~10s）
+      for (let i = 0; i < 30; i++) {
+        const cnt = await p.evaluate(() => document.querySelectorAll(".ant-card").length).catch(() => 0);
+        if (cnt > 0) break;
+        await sleep(500);
+      }
       const prevUrl = p.url();
-      const clicked = await clickByText(p, q.book, { exact: false, nth: Number(q.index || 0) });
-      if (!clicked) return { ok: false, reason: "未找到教材名" };
-      const nav = await waitNavigated(ctx, p, { prevUrl, ms: 9000 });
-      page = nav ? nav.page : p;
+      const nth = Number(q.index || 0);
+      const tag = "data-unipus-course-" + Date.now();
+      const matched = await p.evaluate(({ book, nth, tag }) => {
+        const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+        const norm = (s) => clean(s).replace(/\s+/g, "").toLowerCase();
+        const want = norm(book);
+        const nodes = [...document.querySelectorAll(".course-name p, .course-name")];
+        const cards = [];
+        const seen = new Set();
+        for (const n of nodes) {
+          const card = n.closest(".ant-card");
+          if (!card || seen.has(card)) continue;
+          const t = clean(n.innerText);
+          if (t && norm(t).includes(want)) {
+            seen.add(card);
+            cards.push({ card, t });
+          }
+        }
+        if (!cards.length) return null;
+        const pick = cards[Math.min(nth, cards.length - 1)];
+        const expired = /已过期/.test(clean(pick.card.innerText));
+        pick.card.setAttribute(tag, "1");
+        return { title: pick.t, total: cards.length, expired };
+      }, { book: q.book || "", nth, tag });
+      if (!matched) return { ok: false, reason: "未找到教材名", book: q.book };
+      if (matched.expired) {
+        await p.evaluate((t) => document.querySelector(`[${t}]`)?.removeAttribute(t), tag).catch(() => {});
+        return { ok: false, reason: "该教程已过期（需先在网页端激活）", matched, url: p.url() };
+      }
+      const existingPages = new Set(ctx.pages());
+      const loc = p.locator(`[${tag}]`).first();
+      try { await loc.scrollIntoViewIfNeeded(); await sleep(300); await loc.click({ timeout: 4000 }); }
+      catch { await p.evaluate((t) => document.querySelector(`[${t}]`)?.click(), tag).catch(() => {}); }
+      await p.evaluate((t) => document.querySelector(`[${t}]`)?.removeAttribute(t), tag).catch(() => {});
+      const nav = await waitNavigated(ctx, p, { prevUrl, existingPages, ms: 10000 });
+      if (!nav) return { ok: false, reason: "点击课程卡片后未跳转", matched, url: p.url() };
+      page = nav.page;
+      await sleep(jitter(1200));
       await closeKnownDialog(page);
-      return { ok: true, url: page.url(), newTab: !!nav?.newTab };
+      if (/resource-detail/.test(page.url())) lastDetailUrl = page.url();
+      return { ok: true, matched, url: page.url(), newTab: !!nav?.newTab };
     }
     case "tasks": {
       const p = await ensureBrowser();
@@ -101,7 +141,7 @@ async function handle(cmd, q, body) {
         if (!sw.ok) return { ok: false, reason: `切到 Unit ${q.unit} 失败` };
         await sleep(jitter(900));
       }
-      return { ok: true, url: p.url(), data: await p.evaluate(scriptFn("list_tasks.js")) };
+      return { ok: true, url: p.url(), data: await p.evaluate(scriptFn("list_tasks_v2.js")) };
     }
     case "open-task": {
       const p = await ensureBrowser();
@@ -149,44 +189,70 @@ async function handle(cmd, q, body) {
     }
     case "click-row": {
       const p = await ensureBrowser();
-      const { title, unit } = q;
+      const { title, unit, section } = q;
       const nth = Number(q.nth || 0);
       const tag = "data-unipus-row-" + Date.now();
-      const lookup = ({ title, nth, tag }) => {
-        // 每个单元一个容器，只有当前激活单元可见；必须取可见容器（隐藏单元 innerText 会粘连）
+      const lookup = ({ title, section, nth, tag }) => {
+        const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
         const cs = [...document.querySelectorAll("div[class*=courseDetailNodeCollapseContainer]")];
         const scope = cs.find((c) => c.offsetParent !== null) || cs[0] || document;
-        const rows = [...scope.querySelectorAll("div[class*=courses-unit_taskItemContainer]")];
         const hits = [];
+        // 同时兼容 ucontent（taskItemContainer）与 iPublish（nodeItemContainer/nodeNameContainer）
+        const rows = [...scope.querySelectorAll("div[class*=taskItemContainer], div[class*=nodeItemContainer]")];
         for (const r of rows) {
-          const inner = r.querySelector("div[class*=taskItemInnerLayout]");
-          const t = ((inner && inner.children[0] && inner.children[0].innerText) || "").trim().replace(/\s+/g, " ");
-          const clean = t.replace(/(必修|选修)/g, "").trim();
-          if (clean === title.trim()) hits.push({ r, t });
+          if (r.offsetParent === null) continue;
+          const panel = r.closest("[class*=nodePanel]");
+          const secHeader = clean(panel?.querySelector(":scope > .ant-collapse-header")?.innerText || "");
+          if (section) {
+            const wantSec = section.toLowerCase();
+            const wantNoNum = wantSec.replace(/^\d+-\d+\s*/, "").trim();
+            const hdrLow = secHeader.toLowerCase();
+            if (!hdrLow.includes(wantSec) && !(wantNoNum && hdrLow.includes(wantNoNum))) continue;
+          }
+          const nameEl = r.querySelector("[class*=taskTypeName], [class*=nodeTypeName]");
+          if (nameEl && /disabledTheme/.test(nameEl.className || "")) continue;
+          let t = nameEl ? clean(nameEl.innerText) : "";
+          if (!t) {
+            const inner = r.querySelector("div[class*=taskItemInnerLayout], div[class*=nodeItemInnerLayout]");
+            t = clean((inner && inner.children[0] && inner.children[0].innerText) || "");
+          }
+          const textClean = t.replace(/(必修|选修)/g, "").trim();
+          if (textClean === title.trim()) {
+            const clickTarget = r.querySelector("[class*=nodeNameContainer]") || r;
+            hits.push({ el: clickTarget, t: textClean, sec: secHeader });
+          }
         }
         if (!hits.length) return null;
         const k = Math.min(nth, hits.length - 1);
-        hits[k].r.setAttribute(tag, "1");
-        return { t: hits[k].t, total: hits.length, picked: k };
+        hits[k].el.setAttribute(tag, "1");
+        return { t: hits[k].t, sec: hits[k].sec, total: hits.length, picked: k };
       };
       let found = null;
       for (let attempt = 0; attempt < 5 && !found; attempt++) {
-        // 详情页 SPA 未渲染完时切单元会静默失败 —— 重试，必要时回退到详情页
         if (attempt > 0 && !/resource-detail/.test(p.url()) && lastDetailUrl) {
           await p.goto(lastDetailUrl, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => {});
           await sleep(1800);
         }
-        if (unit) { try { await clickByText(p, `Unit ${unit}`, { exact: true }); } catch {} await sleep(jitter(900)); }
-        found = await p.evaluate(lookup, { title, nth, tag });
+        if (unit) {
+          const sw = await switchUnit(p, Number(unit));
+          if (!sw.ok) {
+            if (attempt === 4) return { ok: false, reason: `切到 Unit ${unit} 失败`, title, unit };
+            await sleep(1200);
+            continue;
+          }
+          await sleep(jitter(600));
+        }
+        found = await p.evaluate(lookup, { title, section: section || "", nth, tag });
         if (!found) await sleep(1300);
       }
-      if (!found) return { ok: false, reason: "row not found", title, unit };
+      if (!found) return { ok: false, reason: "row not found", title, unit, section };
       const prevUrl = p.url();
-      const loc = p.locator(`[${tag}]`);
+      const existingPages = new Set(ctx.pages());
+      const loc = p.locator(`[${tag}]`).first();
       try { await loc.scrollIntoViewIfNeeded(); await sleep(300); await loc.click({ timeout: 3000 }); }
-      catch { await p.evaluate((t) => document.querySelector(`[${t}]`).click(), tag).catch(() => {}); }
+      catch { await p.evaluate((t) => document.querySelector(`[${t}]`)?.click(), tag).catch(() => {}); }
       await p.evaluate((t) => document.querySelector(`[${t}]`)?.removeAttribute(t), tag).catch(() => {});
-      const nav = await waitNavigated(ctx, p, { prevUrl, ms: 10000 });
+      const nav = await waitNavigated(ctx, p, { prevUrl, existingPages, ms: 12000 });
       page = nav ? nav.page : p;
       await sleep(jitter(1200));
       await closeKnownDialog(page);
@@ -194,14 +260,34 @@ async function handle(cmd, q, body) {
     }
     case "extract": {
       const p = await ensureBrowser();
+      // 检测 CAS 限流页（Forbidden: Login failed out of limit）
+      if (p.url().includes("cas-auth/login")) {
+        const casTxt = await p.evaluate(() => (document.body?.innerText || "").slice(0, 300)).catch(() => "");
+        if (/Login failed out of limit|Forbidden/i.test(casTxt)) {
+          return { ok: false, risk: true, reason: "ucontent CAS 票据短时限流（Login failed out of limit），请冷却 2-3 分钟后再试", url: p.url() };
+        }
+      }
       let data = null, dialogClosed = false;
       const deadline = Date.now() + 15000;
       while (Date.now() < deadline) {
-        if ((await p.getByText("我知道了", { exact: true }).count()) === 1) {
-          await p.getByText("我知道了", { exact: true }).click(); dialogClosed = true; await sleep(800);
+        if (await closeKnownDialog(p)) {
+          dialogClosed = true;
+          await sleep(600);
         }
+        const ipubFrame = p.frames().find((f) => f.url().includes("ipub.unipus.cn"));
         data = await p.evaluate(scriptFn("extract_questions_v2.js"));
-        if (data.questions.length) break;
+        if (ipubFrame) {
+          data.ipubFrameUrl = ipubFrame.url();
+          if (!data.questions.length) {
+            try {
+              const fdata = await ipubFrame.evaluate(scriptFn("extract_questions_v2.js"));
+              if (fdata && fdata.questions && fdata.questions.length) {
+                data = { ...fdata, url: p.url(), ipubFrameUrl: ipubFrame.url(), fromIpubFrame: true };
+              }
+            } catch {}
+          }
+        }
+        if (data.questions.length || data.disabledFieldCount) break;
         await sleep(900);
       }
       return { ok: true, url: p.url(), dialogClosed, data };
@@ -226,16 +312,22 @@ async function handle(cmd, q, body) {
       const answers = body?.answers || {};
       const dryRun = !!body?.dryRun;
       const p = await ensureBrowser();
+      const ipubFrame = p.frames().find((f) => f.url().includes("ipub.unipus.cn"));
+      let target = p;
+      if (ipubFrame) {
+        const mainCnt = await p.evaluate(() => document.querySelectorAll("div[class*=question-common-abs-choice], input[type=text], input:not([type]), textarea").length).catch(() => 0);
+        if (mainCnt === 0) target = ipubFrame;
+      }
       const results = [];
       const entries = Object.entries(answers).sort((a, b) => Number(a[0]) - Number(b[0]));
       for (const [idx, answer] of entries) {
-        const r = await p.evaluate(scriptFn("fill_answers_v2.js"), { index: Number(idx), answer, dryRun });
+        const r = await target.evaluate(scriptFn("fill_answers_v2.js"), { index: Number(idx), answer, dryRun });
         results.push({ index: Number(idx), ...r });
         if (!dryRun) await sleep(jitter(1600));
       }
       let verify = null;
       if (!dryRun) {
-        const data = await p.evaluate(scriptFn("extract_questions_v2.js"));
+        const data = await target.evaluate(scriptFn("extract_questions_v2.js"));
         verify = data.questions.map((qq) => ({ no: qq.no, index: qq.index, type: qq.type, expected: answers[String(qq.index)] ?? null, actual: qq.value, ok: answers[String(qq.index)] != null && qq.value === answers[String(qq.index)] }));
       }
       return { results, verify, allOk: verify ? verify.every((v) => v.ok) : true };
@@ -291,6 +383,20 @@ async function handle(cmd, q, body) {
         await sleep(op.wait || jitter(500));
       }
       return { ok: true, out, url: p.url() };
+    }
+    case "frames": {
+      const p = await ensureBrowser();
+      return { ok: true, frames: p.frames().map((f) => ({ name: f.name(), url: f.url() })) };
+    }
+    case "feval": {
+      // 在匹配 url 的 iframe 内求值（如新形态 iPublish 教材正文 ipub.unipus.cn）
+      const p = await ensureBrowser();
+      const match = q.match || body?.match || "ipub.unipus.cn";
+      const fr = p.frames().find((f) => f.url().includes(match));
+      if (!fr) return { ok: false, error: "frame not found", frames: p.frames().map((f) => f.url()) };
+      const js = q.js ?? body?.js;
+      const r = await fr.evaluate(js);
+      return { ok: true, frameUrl: fr.url(), result: r };
     }
     case "eval": {
       const p = await ensureBrowser();

@@ -215,12 +215,17 @@ server.registerTool(
   },
   async ({ bookName, index = 0 }) => {
     const p = await goto(COURSE_MGMT);
-    await sleep(jitter(600));
+    for (let i = 0; i < 16; i++) {
+      const cnt = await p.evaluate(() => document.querySelectorAll(".ant-card").length).catch(() => 0);
+      if (cnt > 0) break;
+      await sleep(500);
+    }
     const prevUrl = p.url();
     const clicked = await clickByText(p, bookName, { exact: false, nth: index });
     if (!clicked) return { content: [{ type: "text", text: JSON.stringify({ ok: false, reason: "未找到教材名" }) }] };
-    const nav = await waitNavigated(ctx, p, { prevUrl, ms: 8000 });
-    const target = nav ? nav.page : p;
+    const nav = await waitNavigated(ctx, p, { prevUrl, ms: 9000 });
+    if (!nav) return { content: [{ type: "text", text: JSON.stringify({ ok: false, reason: "点击后未跳转", url: p.url() }) }] };
+    const target = nav.page;
     await closeKnownDialog(target);
     return { content: [{ type: "text", text: JSON.stringify({ ok: true, url: target.url(), newTab: !!nav?.newTab }) }] };
   },
@@ -243,7 +248,7 @@ server.registerTool(
       if (!sw.ok) return { content: [{ type: "text", text: JSON.stringify({ ok: false, reason: `切到 Unit ${unit} 失败（UI/JS 均未生效）` }) }] };
       await sleep(jitter(800));
     }
-    const data = await p.evaluate(scriptFn("list_tasks.js"));
+    const data = await p.evaluate(scriptFn("list_tasks_v2.js"));
     return { content: [{ type: "text", text: JSON.stringify(data) }] };
   },
 );

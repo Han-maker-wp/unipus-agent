@@ -1,42 +1,72 @@
-// list_tasks_v2.js — U校园教程详情页「单元目录」提取回调（v2，2026-10-11 真机校准）
-// 相对 v1 的修正：
-//  1) v1 用 document.querySelector("[role=tabpanel]") 定位目录，命中的是**外层** tabpane（教程简介/学习要求），
-//     故拿不到单元目录；本版改用 div[class*=courseDetailNodeCollapseContainer]。
-//  2) 教程详情页**每个单元各有一个**该容器（共 8 个），只有当前单元可见；
-//     隐藏单元的 innerText 会把相邻文字粘连，必须取可见容器。
-//  3) 以 [class*=nodePanel] 为小节节点，行内 [class*=taskRequireIcon]=必修/选修、[class*=nodePassStateTip]=状态。
-// 用法：在 https://uai.unipus.cn/app/cmgt/resource-detail/<id> 页面执行（只读函数，不点击任何东西）。
-// 切单元请用真实点击（Playwright locator.click），React 合成的 el.click() 不会触发页签切换。
+// list_tasks_v2.js — U校园教程详情页「单元目录」提取回调（v2.1，2026-12-25 真机校准）
+// 同时兼容两套 U校园目录引擎：
+//  1) 经典 ucontent 教材（如 新编/新视野）：[class*=taskTypeName] / [class*=taskItemInnerLayout]
+//  2) 新版 iPublish 教材（如 理解当代中国）：[class*=nodeTypeName] / [class*=nodeItemInnerLayout] / [class*=ipublishNode]
+// 并且不再写死 /^\d+-\d+\s/ 小节编号过滤，无编号小节（Language in focus 等）同样完整提取。
 () => {
   const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
   const cs = [...document.querySelectorAll("div[class*=courseDetailNodeCollapseContainer]")];
   const scope = cs.find((c) => c.offsetParent !== null) || cs[0] || document.body;
 
-  const seen = new Set();
   const sections = [];
+  const seenKey = new Set();
+
   for (const node of scope.querySelectorAll("[class*=nodePanel]")) {
-    const header = node.querySelector(".ant-collapse-header");
-    const sec = clean(header ? header.innerText : "").slice(0, 60);
-    if (!/^\d+-\d+\s/.test(sec) || seen.has(sec)) continue; // 只要带编号的小节，且去重
-    seen.add(sec);
+    // 跳过外层套娃 panel：只取直接包含任务条目的叶子 panel，避免重复
+    const header = node.querySelector(":scope > .ant-collapse-header");
+    const sec = clean(header ? header.innerText : "").slice(0, 80);
+    if (!sec) continue;
+
+    // 找出本 panel 内的任务名元素（排除嵌套子 nodePanel 内的任务，防止重复归类）
+    const nameEls = [...node.querySelectorAll("[class*=taskTypeName], [class*=nodeTypeName]")]
+      .filter((el) => el.closest("[class*=nodePanel]") === node);
+    if (!nameEls.length) continue;
+
     const tasks = [];
-    for (const nameEl of node.querySelectorAll("[class*=taskTypeName]")) {
-      const row = nameEl.closest("[class*=taskItemInnerLayout]");
+    for (const nameEl of nameEls) {
+      const row = nameEl.closest("[class*=taskItemInnerLayout], [class*=nodeItemInnerLayout]");
       if (!row) continue;
-      const tag = row.querySelector("[class*=taskRequireIcon]");
-      const st = row.querySelector("[class*=nodePassStateTip]");
-      tasks.push({
-        title: clean(nameEl.innerText),
-        tag: tag ? clean(tag.innerText) : "",      // 必修 / 选修 / ""
-        state: st ? clean(st.innerText) : "",      // 已完成 / 进行中 / 未开始
-      });
+      const tagEl = row.querySelector("[class*=taskRequireIcon], [class*=requireIcon], [class*=requireTag]");
+      const stEl = row.querySelector("[class*=nodePassStateTip], [class*=passState], [class*=stateTip]");
+      const rowText = clean(row.innerText);
+      const title = clean(nameEl.innerText);
+      let tag = tagEl ? clean(tagEl.innerText) : "";
+      if (!tag) {
+        const tm = rowText.match(/\b(必修|选修)\b|(必修|选修)/);
+        if (tm) tag = tm[1] || tm[2] || "";
+      }
+      let state = stEl ? clean(stEl.innerText) : "";
+      if (!state) {
+        const sm = rowText.match(/(已完成|进行中|未开始|已锁定)/);
+        if (sm) state = sm[1];
+      }
+      if (!state && /disabledTheme/.test(nameEl.className || "")) {
+        state = "已锁定";
+      }
+      tasks.push({ title, tag, state });
     }
-    if (tasks.length) sections.push({ section: sec, tasks });
+    const key = `${sec}||${tasks.map((t) => t.title).join("|")}`;
+    if (tasks.length && !seenKey.has(key)) {
+      seenKey.add(key);
+      sections.push({ section: sec, tasks });
+    }
   }
 
-  const units = [...document.querySelectorAll("[class*=tabItemContainer] *")]
-    .map((e) => clean(e.innerText))
-    .filter((t) => /^Unit\s*\d+$/.test(t));
+  const units = [...document.querySelectorAll("[class*=tabItemContainer]")]
+    .map((e) => {
+      const m = clean(e.innerText).match(/Unit\s*\d+/i);
+      return m ? m[0] : "";
+    })
+    .filter(Boolean);
 
-  return { url: location.href, units: [...new Set(units)], sections };
+  const activeTab = document.querySelector("[class*=tabItemContainer][class*=tabActive]");
+  const am = activeTab ? clean(activeTab.innerText).match(/Unit\s*(\d+)/i) : null;
+  const activeUnit = am ? Number(am[1]) : null;
+
+  return {
+    url: location.href,
+    activeUnit,
+    units: [...new Set(units)],
+    sections,
+  };
 };
