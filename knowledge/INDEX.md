@@ -76,7 +76,7 @@
 | 新标准大学英语 综合教程3答案 | ✅ 源为教师用书，Unit 1-6 全转录（含参考答案） | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247511559&idx=3&sn=98042422d0d547811efcb3d43baca975&scene=21) | [新标准大学英语 综合教程3（教师用书）](./新标准大学英语（第三版）/新标准大学英语 综合教程3（教师用书）.md) |
 | 新标准大学英语 综合教程4答案 | ✅ 源为教师用书，Unit 1/2/3/4/6 已转录 · ❌ Unit 5 源文章为空壳（仅封面+标题横幅，无答案页） | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247511559&idx=4&sn=f0a4619cf651fdf061a16433be6a64f0&scene=21) | [新标准大学英语 综合教程4（教师用书）](./新标准大学英语（第三版）/新标准大学英语 综合教程4（教师用书）.md) |
 | 新标准大学英语 视听说教程1答案 | ✅ 全书6单元已转录（教师用书，2026-12-25） | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247512158&idx=1&sn=b8123b3b3f7a51418381b2cc15c4e4f9&chksm=c02b939f68da2cc38cfbd2d2d1a6511cfbbc4ac198a5cc85b5f543afda156238a59d5a3b25c3) | [新标准大学英语 视听说教程1](./新标准大学英语（第三版）/新标准大学英语 视听说教程1.md) |
-| 新标准大学英语 视听说教程2答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247582947&idx=2&sn=1644a0f35647fc4f2f4a8eeddf9fb308&scene=21) | [新标准大学英语 视听说教程2](./新标准大学英语（第三版）/新标准大学英语 视听说教程2.md) |
+| 新标准大学英语 视听说教程2答案 | ✅ 全书6单元已转录（教师用书，2026-12-25） | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247512308&idx=1&sn=b0d919efd899cb96bfcc27633e80430b&chksm=c0c355ebb54f6793ebe9b65802d432338c208217cd3cd6b068464b1b86d06571f50f149626cd) | [新标准大学英语 视听说教程2](./新标准大学英语（第三版）/新标准大学英语 视听说教程2.md) |
 | 新标准大学英语 视听说教程3答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247582947&idx=3&sn=9fc34361b53e3110b7f1cbae95ce79c2&scene=21) | [新标准大学英语 视听说教程3](./新标准大学英语（第三版）/新标准大学英语 视听说教程3.md) |
 | 新标准大学英语 视听说教程4答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkwNzUyODI0MQ==&mid=2247582947&idx=4&sn=58bba2186baaad078bb75d3313dabc65&scene=21) | [新标准大学英语 视听说教程4](./新标准大学英语（第三版）/新标准大学英语 视听说教程4.md) |
 
