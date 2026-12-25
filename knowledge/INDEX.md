@@ -116,7 +116,7 @@
 | 新未来大学英语 综合教程3B答案 | ✅ Unit 1-6 全转录 | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247497319&idx=4&sn=9a804f5a99934b11fbc94f595912a8e0&scene=21) | [新未来大学英语 综合教程3B](./新未来大学英语/新未来大学英语 综合教程3B.md) |
 | 新未来大学英语 视听说教程1答案 | ✅ 全书6单元已转录（2026-12-25） | [微信文章](https://mp.weixin.qq.com/s?__biz=MzcwMzM2MDEzNQ==&mid=2247523366&idx=1&sn=02173f7251574ab033b49edc8e4e6de8&chksm=f57959212ab3cbb539f585b46a7fe582d4880c0df7d69f60ff09c7aec4d8eb5ba08319768c70) | [新未来大学英语 视听说教程1](./新未来大学英语/新未来大学英语 视听说教程1.md) |
 | 新未来大学英语 视听说教程2答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247497319&idx=6&sn=6578e011a0850bf1c60e9d36fbe94c90&scene=21) | [新未来大学英语 视听说教程2](./新未来大学英语/新未来大学英语 视听说教程2.md) |
-| 新未来大学英语 视听说教程3A答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247497319&idx=7&sn=2bceeb7847482ebadb3a922a11932b50&scene=21) | [新未来大学英语 视听说教程3A](./新未来大学英语/新未来大学英语 视听说教程3A.md) |
+| 新未来大学英语 视听说教程3A答案 | ✅ 全书6单元已转录（2026-12-25） | [微信文章](https://mp.weixin.qq.com/s?__biz=MzcwMzM2MDEzNQ==&mid=2247523366&idx=3&sn=6c743a525b8ade792ebe33e0ed60ebf1&chksm=f5b8221ec5a94c987ce0b08088ec3258a9e21888a0c91b6434c652c5ffe6bd42fd7ea1a724e9) | [新未来大学英语 视听说教程3A](./新未来大学英语/新未来大学英语 视听说教程3A.md) |
 | 新未来大学英语 视听说教程3B答案 | ⏳ | [微信文章](https://mp.weixin.qq.com/s?__biz=MzkyNDY5NDUzMg==&mid=2247497319&idx=8&sn=b4d9cea44856fe2d2d067df01031086b&scene=21) | [新未来大学英语 视听说教程3B](./新未来大学英语/新未来大学英语 视听说教程3B.md) |
 
 ## 新一代大学英语
