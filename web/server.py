@@ -23,6 +23,7 @@ import queue
 import re
 import secrets
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -364,6 +365,7 @@ def start_ephemeral_driver(tag: str):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
+        start_new_session=True,
     )
     drive = auto_solve.DriveClient(f"http://127.0.0.1:{port}")
     for _ in range(30):
@@ -374,27 +376,49 @@ def start_ephemeral_driver(tag: str):
         if drive.ping():
             return proc, drive, prof
         time.sleep(0.4)
-    proc.terminate()
-    shutil.rmtree(prof, ignore_errors=True)
+    stop_ephemeral_driver(proc, drive, prof)
     raise RuntimeError("浏览器驱动端口就绪超时（12s）")
 
 
 def stop_ephemeral_driver(proc, drive, prof):
     try:
-        drive.call("quit", timeout=5)
+        drive.call("quit", timeout=4)
     except Exception:
         pass
     try:
-        proc.wait(timeout=4)
+        pgid = os.getpgid(proc.pid)
     except Exception:
+        pgid = None
+    try:
+        proc.wait(timeout=3)
+    except Exception:
+        if pgid:
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except Exception:
+                pass
         try:
             proc.terminate()
             proc.wait(timeout=3)
         except Exception:
+            if pgid:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except Exception:
+                    pass
             try:
                 proc.kill()
+                proc.wait(timeout=2)
             except Exception:
                 pass
+    # 兜底确保整个进程组内无残留 Chromium/crashpad 子进程
+    if pgid:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except Exception:
+            pass
     shutil.rmtree(prof, ignore_errors=True)
 
 

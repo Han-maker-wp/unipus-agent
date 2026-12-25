@@ -87,7 +87,7 @@
     unitGrid.innerHTML = items.map((u) => {
       const checked = defaultCheckedSet.has(u.unit) ? 'checked' : '';
       let cls = '';
-      let sub = '未扫描 · 手动勾选';
+      let sub = '待扫描 · 手选';
       if (u.scanned !== false && typeof u.required_total === 'number') {
         if (u.required_todo > 0) {
           cls = 'has-todo';
