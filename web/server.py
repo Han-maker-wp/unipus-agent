@@ -51,6 +51,8 @@ import auto_solve  # noqa: E402
 HOST = os.environ.get("UNIPUS_WEB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("UNIPUS_WEB_PORT", "8795"))
 FREE_TRIAL_CREDITS = int(os.environ.get("UNIPUS_FREE_CREDITS", "3"))
+REFERRAL_BONUS_CREDITS = int(os.environ.get("UNIPUS_REF_BONUS", "2"))
+REFERRAL_MAX_INVITES = int(os.environ.get("UNIPUS_REF_MAX", "10"))
 def _load_admin_secret() -> str:
     env_val = os.environ.get("UNIPUS_ADMIN_SECRET", "").strip()
     if env_val:
@@ -329,6 +331,12 @@ def init_app_db():
         conn.execute("ALTER TABLE orders ADD COLUMN expire_at TEXT NOT NULL DEFAULT ''")
     if "pay_method" not in order_cols:
         conn.execute("ALTER TABLE orders ADD COLUMN pay_method TEXT NOT NULL DEFAULT ''")
+
+    user_cols = {r[1] for r in conn.execute("PRAGMA table_info(site_users)").fetchall()}
+    if "invited_by" not in user_cols:
+        conn.execute("ALTER TABLE site_users ADD COLUMN invited_by TEXT NOT NULL DEFAULT ''")
+    if "invite_count" not in user_cols:
+        conn.execute("ALTER TABLE site_users ADD COLUMN invite_count INTEGER NOT NULL DEFAULT 0")
 
     code_cols = {r[1] for r in conn.execute("PRAGMA table_info(redeem_codes)").fetchall()}
     if "batch_id" not in code_cols:
@@ -753,12 +761,17 @@ def mint_card_batch(credits: int, count: int, plan_name: str = "", prefix: str =
 
 
 def serialize_site_user(row) -> dict:
+    keys = row.keys() if hasattr(row, "keys") else ()
     return {
         "id": row["id"],
         "username": row["username"],
         "email": row["email"] or "",
         "credits": row["credits"],
         "total_runs": row["total_runs"],
+        "invite_count": int(row["invite_count"]) if "invite_count" in keys and row["invite_count"] else 0,
+        "invited_by": (row["invited_by"] or "") if "invited_by" in keys else "",
+        "referral_bonus": REFERRAL_BONUS_CREDITS,
+        "referral_max": REFERRAL_MAX_INVITES,
         "created_at": row["created_at"],
     }
 
@@ -1675,16 +1688,18 @@ class UnipusHandler(BaseHTTPRequestHandler):
             if not user:
                 return self._send_json({"ok": False, "need_auth": True, "error": "请先登录账号查看余额与订单"}, 401)
             conn = open_app_db()
-            orders = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT order_no, plan_name, amount_fen, "
-                    "COALESCE(NULLIF(pay_amount_fen, 0), amount_fen) AS pay_amount_fen, "
-                    "credits, channel, pay_method, status, expire_at, created_at, paid_at "
-                    "FROM orders WHERE site_user_id=? ORDER BY created_at DESC LIMIT 20",
-                    (user["id"],),
-                ).fetchall()
-            ]
+            orders = []
+            for r in conn.execute(
+                "SELECT order_no, plan_name, amount_fen, "
+                "COALESCE(NULLIF(pay_amount_fen, 0), amount_fen) AS pay_amount_fen, "
+                "credits, channel, pay_method, status, expire_at, created_at, paid_at "
+                "FROM orders WHERE site_user_id=? ORDER BY created_at DESC LIMIT 20",
+                (user["id"],),
+            ).fetchall():
+                od = dict(r)
+                if od["status"] == "pending":
+                    od["qr_codes"] = _resolve_order_qrs(int(od["pay_amount_fen"] or od["amount_fen"] or 0))
+                orders.append(od)
             conn.close()
             return self._send_json({"ok": True, "user": user, "orders": orders})
 
@@ -1878,17 +1893,48 @@ class UnipusHandler(BaseHTTPRequestHandler):
 
             uid = f"usr_{secrets.token_hex(8)}"
             ts = now_iso()
+            ref_name = str(body.get("ref") or "").strip()
+            inviter = None
+            if ref_name and ref_name.lower() != username.lower():
+                inviter = conn.execute(
+                    "SELECT id, username, invite_count FROM site_users WHERE lower(username)=lower(?)",
+                    (ref_name,),
+                ).fetchone()
+            ref_bonus = 0
+            invited_by_uname = ""
+            if inviter and int(inviter["invite_count"] or 0) < REFERRAL_MAX_INVITES and REFERRAL_BONUS_CREDITS > 0:
+                ref_bonus = REFERRAL_BONUS_CREDITS
+                invited_by_uname = inviter["username"]
+
+            start_credits = FREE_TRIAL_CREDITS + ref_bonus
             conn.execute(
-                "INSERT INTO site_users (id, username, email, password_hash, credits, total_runs, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
-                (uid, username, email or None, hash_password(password), FREE_TRIAL_CREDITS, ts, ts),
+                "INSERT INTO site_users (id, username, email, password_hash, credits, total_runs, invited_by, invite_count, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?, ?)",
+                (uid, username, email or None, hash_password(password), start_credits, invited_by_uname, ts, ts),
             )
+            if ref_bonus > 0 and inviter:
+                conn.execute(
+                    "UPDATE site_users SET credits = credits + ?, invite_count = invite_count + 1, updated_at=? WHERE id=?",
+                    (ref_bonus, ts, inviter["id"]),
+                )
+                ref_ord1 = f"REF{int(time.time())}{secrets.token_hex(3).upper()}"
+                ref_ord2 = f"REF{int(time.time())}{secrets.token_hex(3).upper()}"
+                conn.execute(
+                    "INSERT INTO orders (order_no, site_user_id, account_hash, display_account, plan_id, plan_name, amount_fen, pay_amount_fen, credits, channel, status, pay_url, created_at, paid_at) "
+                    "VALUES (?, ?, ?, ?, 'referral', ?, 0, 0, ?, 'referral', 'paid', '', ?, ?)",
+                    (ref_ord1, inviter["id"], inviter["id"], inviter["username"], f"邀请好友奖励（{username}）", ref_bonus, ts, ts),
+                )
+                conn.execute(
+                    "INSERT INTO orders (order_no, site_user_id, account_hash, display_account, plan_id, plan_name, amount_fen, pay_amount_fen, credits, channel, status, pay_url, created_at, paid_at) "
+                    "VALUES (?, ?, ?, ?, 'referral', ?, 0, 0, ?, 'referral', 'paid', '', ?, ?)",
+                    (ref_ord2, uid, uid, username, f"受邀注册福利（来自 {invited_by_uname}）", ref_bonus, ts, ts),
+                )
             conn.commit()
             urow = conn.execute("SELECT * FROM site_users WHERE id=?", (uid,)).fetchone()
             conn.close()
             cookie = self._create_session_cookie(uid)
             return self._send_json(
-                {"ok": True, "user": serialize_site_user(urow)},
+                {"ok": True, "user": serialize_site_user(urow), "referral_bonus": ref_bonus},
                 status=201,
                 extra_headers=[("Set-Cookie", cookie)],
             )

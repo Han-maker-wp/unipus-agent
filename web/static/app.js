@@ -384,8 +384,19 @@
       const txt = `已登录账号 ${currentUser.username} · 当前剩余额度：${currentUser.credits} 单元（累计执行 ${currentUser.total_runs} 次）`;
       $('user-credit-text').textContent = txt;
       $('billing-balance-val').textContent = txt;
+      if ($('ref-guest-tip')) $('ref-guest-tip').hidden = true;
+      if ($('ref-user-box')) $('ref-user-box').hidden = false;
+      const shareOrigin = window.location.origin + window.location.pathname.replace(/index\.html$/, '');
+      if ($('ref-link-input')) $('ref-link-input').value = `${shareOrigin}?ref=${encodeURIComponent(currentUser.username)}`;
+      const ic = currentUser.invite_count || 0;
+      const imax = currentUser.referral_max || 10;
+      const ibonus = currentUser.referral_bonus || 2;
+      if ($('ref-progress-badge')) $('ref-progress-badge').textContent = `已邀 ${ic}/${imax} 人 · 已赚 +${ic * ibonus} 单元`;
     } else {
-      $('orders-tbody').innerHTML = '<tr><td colspan="4" class="empty-cell">登录后查看你的充值订单</td></tr>';
+      $('orders-tbody').innerHTML = '<tr><td colspan="5" class="empty-cell">登录后查看你的充值订单</td></tr>';
+      if ($('ref-guest-tip')) $('ref-guest-tip').hidden = false;
+      if ($('ref-user-box')) $('ref-user-box').hidden = true;
+      if ($('ref-progress-badge')) $('ref-progress-badge').textContent = '最高领 20 单元';
     }
   }
 
@@ -449,6 +460,8 @@
     const btn = $('btn-do-register');
     btn.disabled = true;
     try {
+      let savedRef = '';
+      try { savedRef = localStorage.getItem('unipus_ref') || ''; } catch {}
       const r = await fetch('./api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -456,6 +469,7 @@
           username: fd.get('username'),
           email: fd.get('email'),
           password: fd.get('password'),
+          ref: savedRef,
         }),
       });
       const d = await r.json();
@@ -463,11 +477,15 @@
         showBanner($('auth-feedback'), d.error || '注册失败', 'err');
         return;
       }
+      try { localStorage.removeItem('unipus_ref'); } catch {}
       currentUser = d.user;
       form.reset();
       authDialog.close();
       renderAuthState();
       refreshBalance();
+      if (d.referral_bonus > 0) {
+        showBanner($('redeem-feedback'), `注册成功！已获赠新手 3 单元 + 好友邀请奖励 +${d.referral_bonus} 单元，当前共 ${d.user.credits} 单元！`, 'ok');
+      }
       loadJobs();
       showBanner($('form-feedback'), `欢迎 ${currentUser.username}！已自动赠送 ${currentUser.credits} 单元体验额度。`, 'ok');
     } catch (err) {
@@ -680,8 +698,10 @@
       });
     });
 
+    const orderMap = new Map(orders.map((o) => [o.order_no, o]));
     tb.querySelectorAll('.btn-repay-order').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const rawOrder = orderMap.get(btn.dataset.ono);
         const payFen = Number(btn.dataset.fen || 0);
         const origFen = Number(btn.dataset.orig || payFen);
         showOrderPaymentModal({
@@ -696,7 +716,7 @@
             pay_price_label: `¥${(payFen / 100).toFixed(2)}`,
           },
           expire_at: btn.dataset.exp || '',
-          qr_codes: { wechat: './pay/wechat.png', alipay: './pay/alipay.png', wechat_fixed: false, alipay_fixed: false },
+          qr_codes: rawOrder?.qr_codes || { wechat: './pay/wechat.png', alipay: './pay/alipay.png', wechat_fixed: false, alipay_fixed: false },
           remark_hint: currentUser?.username || btn.dataset.ono,
         });
       });
@@ -1462,15 +1482,47 @@
   $('btn-footer-notices').addEventListener('click', openNoticesModal);
   $('btn-footer-contact').addEventListener('click', openContactModal);
   $('btn-billing-contact').addEventListener('click', openContactModal);
+  $('btn-ref-login')?.addEventListener('click', () => openAuthModal('login', '登录后即可获取专属邀请链接，每邀 1 位同学双方各得 +2 单元！'));
+  $('btn-copy-ref-link')?.addEventListener('click', async () => {
+    const u = $('ref-link-input')?.value;
+    if (!u) return;
+    try {
+      await navigator.clipboard.writeText(u);
+      const b = $('btn-copy-ref-link');
+      b.textContent = '已复制链接';
+      setTimeout(() => { b.textContent = '复制邀请链接'; }, 1800);
+    } catch {}
+  });
+  $('btn-copy-ref-share')?.addEventListener('click', async () => {
+    const u = $('ref-link-input')?.value;
+    if (!u) return;
+    const msg = `期末赶 U校园大学英语的同学快冲！外研社58本教材（新视野/新编/新标准/理解当代中国）题库免费秒查，还能精准扫描老师布置的必修目录！点我这个邀请链接注册直接送 5 单元免费额度（比普通注册多送 2 单元）：${u}`;
+    try {
+      await navigator.clipboard.writeText(msg);
+      const b = $('btn-copy-ref-share');
+      b.textContent = '已复制安利文案';
+      setTimeout(() => { b.textContent = '复制宿舍群安利文案'; }, 1800);
+    } catch {}
+  });
 
-  // 启动加载（支持 ?code=XXXX 自动跳充值页预填卡密，便于闲鱼/淘宝自动发货放直达链接）
+  // 启动加载（支持 ?code=XXXX 自动预填卡密，?ref=用户名 记录好友邀请奖励）
   const urlParams = new URLSearchParams(window.location.search);
   const presetCode = (urlParams.get('code') || '').trim();
+  const presetRef = (urlParams.get('ref') || '').trim();
   const presetTab = (urlParams.get('tab') || '').trim();
+  if (presetRef) {
+    try { localStorage.setItem('unipus_ref', presetRef); } catch {}
+  }
   if (presetCode) {
     switchTab('billing');
     $('redeem-code').value = presetCode.toUpperCase();
-    showBanner($('redeem-feedback'), `已自动填入卡密 ${presetCode.toUpperCase()}，登录账号后点击「立即兑换卡密」即可 0 秒到账！`, 'info');
+    showBanner($('redeem-feedback'), `已自动填入卡密 ${presetCode.toUpperCase()}，登录账号后点击「立即兑换」即可 0 秒到账！`, 'info');
+  } else if (presetRef) {
+    setTimeout(() => {
+      if (!currentUser) {
+        openAuthModal('register', `来自好友「${presetRef}」的专属邀请：立即注册可领 5 单元免费体验额度（含 +2 单元邀请奖励）！`);
+      }
+    }, 600);
   } else if (presetTab && panels[presetTab]) {
     switchTab(presetTab);
   }

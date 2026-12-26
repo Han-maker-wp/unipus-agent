@@ -12,7 +12,13 @@
       }
     } catch {}
   </script>
-  <title>Unipus Studio · U校园智能助学控制台</title>
+  <title>Unipus Studio · U校园外研社58本教材智能题库与助学控制台</title>
+  <meta name="description" content="内置外研社11大系列58本大学英语教材（新视野、新编、新标准、理解当代中国等）18,000+题库块永久免费秒查，支持精准扫描必修目录，新注册送3单元体验额度。">
+  <meta property="og:title" content="Unipus Studio · U校园58本外研社教材免费题库与必修助学">
+  <meta property="og:description" content="58本外研社主流大学英语教材永久免费秒查，支持精准扫描必修单元，手机电脑免安装即用，新注册免费送3单元！">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://shiyehub.studio/unipus/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Ccircle cx='9' cy='9' r='5' fill='%234285F4'/%3E%3Ccircle cx='19' cy='9' r='5' fill='%23EA4335'/%3E%3Ccircle cx='9' cy='19' r='5' fill='%23FBBC05'/%3E%3Ccircle cx='19' cy='19' r='5' fill='%2334A853'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./app.css">
 </head>
 <body>
@@ -409,6 +415,25 @@
 
           <h2 class="section-title" style="margin-top: 24px;">或直接在线下单（两种计费方案）</h2>
           <div class="plan-grid plan-grid-two" id="plan-grid"></div>
+
+          <!-- 邀请好友双方送免费额度（自传播裂变卡片） -->
+          <div class="redeem-featured" id="referral-card" style="margin-top: 20px;">
+            <div class="block-head" style="margin-bottom: 6px;">
+              <h2 class="section-title">邀请同学各得 +2 单元免费额度</h2>
+              <span class="st-text st-completed" id="ref-progress-badge">最高领 20 单元</span>
+            </div>
+            <p class="hint" id="ref-desc" style="margin: 0 0 10px;">把你的专属邀请链接发到宿舍群或班级群，每有 1 位同学通过链接注册，<strong>双方立得 +2 单元免费额度</strong>（受邀同学开局即领 5 单元）！</p>
+            <div id="ref-guest-tip" class="hint">
+              <button type="button" class="link-btn" id="btn-ref-login">登录后生成我的专属邀请链接</button>
+            </div>
+            <div id="ref-user-box" hidden>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                <input type="text" id="ref-link-input" readonly style="flex: 1; min-width: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem;">
+                <button type="button" class="btn-tonal btn-sm" id="btn-copy-ref-link">复制邀请链接</button>
+                <button type="button" class="icon-btn" id="btn-copy-ref-share">复制宿舍群安利文案</button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="surface-block">
