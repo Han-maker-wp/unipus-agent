@@ -70,6 +70,7 @@
         <button type="button" class="nav-tab" role="tab" aria-selected="true" data-tab="mint">制卡与库存</button>
         <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="codes">卡密明细</button>
         <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="ops">订单与故障</button>
+        <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="autopay">自动到账</button>
         <button type="button" class="nav-tab" role="tab" aria-selected="false" data-tab="shop">店铺与公告</button>
       </nav>
       <div class="bar-right">
@@ -252,7 +253,66 @@
         </div>
       </section>
 
-      <!-- 面板 4：闲鱼/淘宝店铺入口与站点公告 -->
+      <!-- 面板 4：免签自动到账与定额收款码 -->
+      <section id="apanel-autopay" class="admin-panel" hidden>
+        <div class="surface-block admin-section">
+          <h2 class="section-title" style="margin-bottom: 6px;">免签收款监听 Webhook（0 手续费自动到账）</h2>
+          <p class="section-desc">在收款手机安装免费开源 <strong>SmsForwarder（转发器）</strong> / <strong>MacroDroid</strong>（或在 vivo 上运行 <code>ops/vivo_pay_listener.py</code>），将微信/支付宝收款通知 POST 到下方地址即可 1–3 秒全自动匹配精确金额并加余额。</p>
+          <div class="field">
+            <label for="ntf-webhook-url">免签回调地址（已含专属密钥，注意保密）</label>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <input type="text" id="ntf-webhook-url" readonly class="code-mono" style="flex: 1; min-width: 260px;">
+              <button type="button" class="btn-tonal btn-sm" id="btn-copy-webhook">复制回调 URL</button>
+              <button type="button" class="icon-btn" id="btn-copy-sf-tpl">复制 SmsForwarder JSON 模板</button>
+            </div>
+          </div>
+          <form id="sim-notify-form" style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border);">
+            <div class="toolbar-row" style="margin-bottom: 0;">
+              <strong>一键模拟收款测试：</strong>
+              <select id="sim-ch">
+                <option value="alipay">支付宝</option>
+                <option value="wechat">微信支付</option>
+              </select>
+              <input type="number" id="sim-yuan" step="0.01" min="0.01" value="0.99" placeholder="实付金额(元)" style="width: 130px;">
+              <button type="submit" class="btn-primary btn-sm">模拟收到此笔付款</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="surface-block admin-section">
+          <h2 class="section-title" style="margin-bottom: 6px;">定额收款码管理（扫码免输金额）</h2>
+          <p class="section-desc">在微信/支付宝「收钱 → 设置金额」保存 <code>¥0.25 / ¥0.50 / ¥0.99 / ¥1.00 / ¥2.00</code> 固定金额二维码并在此上传，买家扫码直接锁死金额无需手动输入！未上传档位自动回退通用码。</p>
+          <form id="fixed-qr-form" class="toolbar-row">
+            <select id="qr-ch">
+              <option value="alipay">支付宝定额码</option>
+              <option value="wechat">微信定额码</option>
+            </select>
+            <input type="number" id="qr-yuan" step="0.01" min="0.01" value="0.99" placeholder="固定金额(元)" style="width: 130px;" required>
+            <input type="file" id="qr-file" accept="image/png,image/jpeg,image/webp" required>
+            <button type="submit" class="btn-primary btn-sm">上传并立即生效</button>
+          </form>
+          <div id="fixed-qrs-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 12px;"></div>
+        </div>
+
+        <div class="surface-block">
+          <h2 class="section-title" style="margin-bottom: 12px;">最近收款通知匹配日志</h2>
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>渠道与金额</th>
+                  <th>原始通知内容</th>
+                  <th>匹配结果 / 订单号</th>
+                </tr>
+              </thead>
+              <tbody id="notify-logs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 面板 5：闲鱼/淘宝店铺入口与站点公告 -->
       <section id="apanel-shop" class="admin-panel" hidden>
         <div class="surface-block admin-section">
           <h2 class="section-title" style="margin-bottom: 6px;">闲鱼 / 淘宝商品直达链接</h2>

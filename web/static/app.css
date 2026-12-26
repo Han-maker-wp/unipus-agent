@@ -1201,6 +1201,97 @@ progress::-moz-progress-bar { background: var(--accent); }
   object-fit: contain;
 }
 
+/* 方案 A：免签自动到账与精确应付金额弹窗样式 */
+.pay-hero-box {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent);
+  background: var(--surface-blue);
+  margin-bottom: 12px;
+}
+.pay-hero-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.pay-countdown {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--focus);
+}
+.pay-hero-amount-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 6px 0 8px;
+  flex-wrap: wrap;
+}
+.pay-hero-amount {
+  font-size: 2rem;
+  line-height: 1.1;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.pay-hero-hint {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.pay-hero-warn {
+  font-size: var(--text-sm);
+  color: var(--warn);
+  background: var(--warn-bg);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+}
+.pay-live-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+  color: var(--text);
+  margin-bottom: 12px;
+}
+.pay-pulse-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex-shrink: 0;
+  animation: payPulse 1.4s ease-in-out infinite;
+}
+@keyframes payPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+.qr-fixed-tag {
+  color: var(--ok) !important;
+  font-weight: 600;
+}
+.pay-success-box {
+  text-align: center;
+  padding: 20px 12px;
+}
+.pay-success-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-size: 1.8rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
 .qr-card figcaption {
   display: flex;
   flex-direction: column;

@@ -13,6 +13,7 @@
   - 简洁计费（¥0.25/单元、¥0.99/整本8单元）、卡密兑换与支付网关 Webhook 预留
 """
 import argparse
+import base64
 import hashlib
 import hmac
 import http.cookies
@@ -62,8 +63,28 @@ def _load_admin_secret() -> str:
     return "vivo2026-admin"
 
 
+def _load_or_create_notify_secret() -> str:
+    env_val = os.environ.get("UNIPUS_NOTIFY_SECRET", "").strip()
+    if env_val:
+        return env_val
+    sec_file = DATA_DIR / ".notify_secret"
+    if sec_file.is_file():
+        val = sec_file.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    val = "UP-NTF-" + secrets.token_urlsafe(24)
+    try:
+        sec_file.write_text(val + "\n", encoding="utf-8")
+        os.chmod(sec_file, 0o600)
+    except OSError:
+        pass
+    return val
+
+
 ADMIN_SECRET = _load_admin_secret()
+NOTIFY_SECRET = _load_or_create_notify_secret()
 PAY_SECRET = os.environ.get("UNIPUS_PAY_SECRET", "change-me-pay-secret")
+ORDER_LOCK_MINUTES = max(3, int(os.environ.get("UNIPUS_ORDER_LOCK_MIN", "10")))
 HEADLESS_MODE = os.environ.get("UNIPUS_HEADLESS", "1")
 CHROME_PATH = os.environ.get("UNIPUS_CHROME_PATH", "")
 SESSION_COOKIE_NAME = "unipus_sid"
@@ -94,10 +115,10 @@ PLANS = [
 ]
 
 PAYMENT_CHANNELS = [
-    {"id": "wechat_qr", "name": "微信个人收款码", "ready": True, "note": "已上线！扫码转账备注本站用户名，管理员核对后到账或发卡密"},
-    {"id": "alipay_qr", "name": "支付宝个人收款码", "ready": True, "note": "已上线！扫码转账备注本站用户名，管理员核对后到账或发卡密"},
-    {"id": "card_key", "name": "卡密即时兑换", "ready": True, "note": "已启用，输入卡密 0 秒自动到账"},
-    {"id": "alipay", "name": "支付宝当面付（全自动）", "ready": False, "note": "已预留标准订单与异步回调接口，后续填入 APPID/密钥即可无人值守到账"},
+    {"id": "wechat_qr", "name": "微信扫码（自动到账）", "ready": True, "note": "已上线！按页面精确金额扫码支付，监听到收款通知后 1–3 秒自动加额"},
+    {"id": "alipay_qr", "name": "支付宝扫码（自动到账）", "ready": True, "note": "已上线！按页面精确金额扫码支付，监听到收款通知后 1–3 秒自动加额"},
+    {"id": "card_key", "name": "卡密即时兑换", "ready": True, "note": "已启用，闲鱼 / 拼多多 / 淘宝购卡输入卡密 0 秒自动到账"},
+    {"id": "alipay", "name": "支付宝当面付（官方直连）", "ready": False, "note": "已预留标准订单与异步回调接口，后续填入 APPID/密钥即可切换"},
 ]
 
 # 仅内存保存待执行任务的 U校园凭据，登录完成或任务结束立刻擦除，绝不写盘
@@ -275,6 +296,18 @@ def init_app_db():
             status TEXT NOT NULL DEFAULT 'open',
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS pay_notify_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            channel TEXT NOT NULL DEFAULT 'unknown',
+            amount_fen INTEGER NOT NULL DEFAULT 0,
+            raw_text TEXT NOT NULL DEFAULT '',
+            matched_order_no TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'unmatched',
+            dedup_key TEXT NOT NULL DEFAULT '',
+            client_ip TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_pay_notify_created ON pay_notify_logs(created_at DESC);
     """)
 
     # 兼容旧库平滑迁移新列
@@ -289,6 +322,13 @@ def init_app_db():
     order_cols = {r[1] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
     if "site_user_id" not in order_cols:
         conn.execute("ALTER TABLE orders ADD COLUMN site_user_id TEXT NOT NULL DEFAULT ''")
+    if "pay_amount_fen" not in order_cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN pay_amount_fen INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE orders SET pay_amount_fen = amount_fen WHERE pay_amount_fen = 0")
+    if "expire_at" not in order_cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN expire_at TEXT NOT NULL DEFAULT ''")
+    if "pay_method" not in order_cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN pay_method TEXT NOT NULL DEFAULT ''")
 
     code_cols = {r[1] for r in conn.execute("PRAGMA table_info(redeem_codes)").fetchall()}
     if "batch_id" not in code_cols:
@@ -418,6 +458,237 @@ def _fire_alert_webhook(report_id: int, category: str, username: str, job_id: st
         except Exception:
             pass
     threading.Thread(target=_send, daemon=True).start()
+
+
+# ---------------- 免签收款监听与定额码自动到账引擎（方案 A） ----------------
+
+_PAY_QR_DIR = STATIC_DIR / "pay"
+_PAY_NOTIFY_LOCK = threading.Lock()
+_PAY_RECEIVE_HINTS = (
+    "收款", "到账", "向你付款", "向您付款", "成功收款", "二维码收款",
+    "赞赏码", "扫码付款", "收钱", "个人收款", "微信支付收款", "支付宝收款",
+)
+_PAY_IGNORE_HINTS = (
+    "你向", "您向", "支出", "消费", "扣款", "提现", "红包已过期", "退款", "账单提醒",
+)
+_PAY_AMOUNT_RES = (
+    re.compile(r"(?:收款|到账|付款|收钱|金额)[^\d]{0,10}[¥￥]?\s*(\d{1,5}(?:\.\d{1,2})?)\s*元?"),
+    re.compile(r"[¥￥]\s*(\d{1,5}(?:\.\d{1,2})?)"),
+    re.compile(r"(\d{1,5}\.\d{1,2})\s*元"),
+)
+
+
+def _list_fixed_pay_qrs() -> list[dict]:
+    """扫描 web/static/pay/ 下已上传的定额收款码（命名规则：wechat_<分>.png / alipay_<分>.png）。"""
+    items: list[dict] = []
+    if not _PAY_QR_DIR.is_dir():
+        return items
+    for p in sorted(_PAY_QR_DIR.iterdir()):
+        m = re.match(r"^(wechat|alipay)_(\d+)\.(png|jpg|jpeg|webp)$", p.name, re.I)
+        if not m:
+            continue
+        ch = m.group(1).lower()
+        fen = int(m.group(2))
+        items.append({
+            "channel": ch,
+            "amount_fen": fen,
+            "price_label": f"¥{fen / 100:.2f}",
+            "filename": p.name,
+            "url": f"./pay/{p.name}",
+            "size": p.stat().st_size,
+        })
+    items.sort(key=lambda x: (x["amount_fen"], x["channel"]))
+    return items
+
+
+def _resolve_order_qrs(pay_amount_fen: int) -> dict:
+    """为指定应付金额（分）解析最优微信/支付宝收款码：优先命中定额码（扫码免输），无则降级通用码。"""
+    result = {
+        "wechat": "./pay/wechat.png",
+        "alipay": "./pay/alipay.png",
+        "wechat_fixed": False,
+        "alipay_fixed": False,
+    }
+    if _PAY_QR_DIR.is_dir():
+        for ch in ("wechat", "alipay"):
+            for ext in ("png", "jpg", "jpeg", "webp"):
+                cand = _PAY_QR_DIR / f"{ch}_{pay_amount_fen}.{ext}"
+                if cand.is_file():
+                    result[ch] = f"./pay/{cand.name}"
+                    result[f"{ch}_fixed"] = True
+                    break
+    return result
+
+
+def _allocate_pay_amount_fen(conn: sqlite3.Connection, base_fen: int) -> tuple[int, str]:
+    """在 ORDER_LOCK_MINUTES 锁单窗口内分配全站唯一的精确应付金额（分），返回 (pay_amount_fen, expire_at)。"""
+    now = datetime.now()
+    now_str = now.isoformat(timespec="seconds")
+    expire_str = (now + timedelta(minutes=ORDER_LOCK_MINUTES)).isoformat(timespec="seconds")
+
+    # 收集当前未过期的待付订单已占用金额
+    rows = conn.execute(
+        "SELECT COALESCE(NULLIF(pay_amount_fen, 0), amount_fen) AS pfen FROM orders "
+        "WHERE status='pending' AND channel != 'card_key' AND (expire_at != '' AND expire_at >= ?)",
+        (now_str,),
+    ).fetchall()
+    occupied = {int(r["pfen"]) for r in rows if r["pfen"]}
+
+    offsets = [0] + [-i for i in range(1, 16)] + [1, 2, 3, 4, 5]
+    for delta in offsets:
+        cand = base_fen + delta
+        if cand >= 1 and cand not in occupied:
+            return cand, expire_str
+    return max(1, base_fen), expire_str
+
+
+def _parse_payment_notification(payload: dict) -> tuple[str, int, str, str]:
+    """解析手机收款通知（兼容原生 JSON / V免签 / SmsForwarder / MacroDroid / 原始通知文本）。
+    返回 (channel, amount_fen, raw_text, ignore_reason)。
+    """
+    pkg = str(payload.get("package") or payload.get("pkg") or payload.get("app") or "").strip().lower()
+    title = str(payload.get("title") or "").strip()
+    content = str(payload.get("content") or payload.get("msg") or payload.get("text") or payload.get("body") or "").strip()
+    raw_text = str(payload.get("raw_text") or "").strip()
+    if not raw_text:
+        raw_text = " | ".join(x for x in (title, content) if x)
+
+    ch_raw = str(payload.get("channel") or payload.get("type") or "").strip().lower()
+    if ch_raw in ("wechat", "wx", "wxpay", "1", "wechat_qr"):
+        channel = "wechat"
+    elif ch_raw in ("alipay", "zfb", "2", "alipay_qr"):
+        channel = "alipay"
+    elif "tencent.mm" in pkg or "微信" in raw_text:
+        channel = "wechat"
+    elif "alipay" in pkg or "支付宝" in raw_text:
+        channel = "alipay"
+    else:
+        channel = ch_raw or "unknown"
+
+    # 1. 若调用方直接传了精确金额字段（amount_fen 或 amount/price/money）
+    amount_fen = 0
+    if payload.get("amount_fen") not in (None, ""):
+        try:
+            amount_fen = int(round(float(payload["amount_fen"])))
+        except (ValueError, TypeError):
+            amount_fen = 0
+    elif any(payload.get(k) not in (None, "") for k in ("amount", "price", "money")):
+        val = next(payload[k] for k in ("amount", "price", "money") if payload.get(k) not in (None, ""))
+        try:
+            amount_fen = int(round(float(str(val).replace("¥", "").replace("￥", "").strip()) * 100))
+        except (ValueError, TypeError):
+            amount_fen = 0
+    else:
+        # 2. 从微信/支付宝原始通知文案中提取收款金额，并严格过滤支出/无关通知
+        if not raw_text:
+            return channel, 0, "", "通知内容为空"
+        if any(bad in raw_text for bad in _PAY_IGNORE_HINTS) and not any(ok in raw_text for ok in _PAY_RECEIVE_HINTS):
+            return channel, 0, raw_text[:300], "非收款通知（已忽略）"
+        if not any(ok in raw_text for ok in _PAY_RECEIVE_HINTS):
+            return channel, 0, raw_text[:300], "未包含收款关键词（已忽略）"
+        for rx in _PAY_AMOUNT_RES:
+            m = rx.search(raw_text)
+            if m:
+                try:
+                    amount_fen = int(round(float(m.group(1)) * 100))
+                except ValueError:
+                    amount_fen = 0
+                if amount_fen > 0:
+                    break
+
+    if amount_fen <= 0:
+        return channel, 0, raw_text[:300], "未能解析出有效收款金额"
+    return channel, amount_fen, raw_text[:300], ""
+
+
+def _process_pay_notify(channel: str, amount_fen: int, raw_text: str, client_ip: str = "", dedup_hint: str = "") -> dict:
+    """核心免签自动核销逻辑：防重 + 按精确应付金额匹配待付订单 + 原子加余额 + 留痕日志。"""
+    with _PAY_NOTIFY_LOCK:
+        now = datetime.now()
+        ts = now.isoformat(timespec="seconds")
+        grace_cut = (now - timedelta(minutes=30)).isoformat(timespec="seconds")
+        dedup_window = (now - timedelta(seconds=20)).isoformat(timespec="seconds")
+        dedup_key = dedup_hint or hashlib.sha256(f"{channel}|{amount_fen}|{raw_text[:120]}".encode("utf-8")).hexdigest()[:24]
+
+        conn = open_app_db()
+        # 20 秒内完全相同的重复推送直接幂等放行
+        dup = conn.execute(
+            "SELECT id, matched_order_no, status FROM pay_notify_logs "
+            "WHERE dedup_key=? AND created_at >= ? ORDER BY id DESC LIMIT 1",
+            (dedup_key, dedup_window),
+        ).fetchone()
+        if dup:
+            conn.close()
+            return {
+                "ok": True,
+                "duplicate": True,
+                "matched": dup["status"] == "matched",
+                "order_no": dup["matched_order_no"],
+                "message": "20 秒内重复通知已幂等忽略",
+            }
+
+        # 1) 优先匹配未过期的唯一实付金额待付订单
+        orow = conn.execute(
+            "SELECT * FROM orders WHERE status='pending' AND channel != 'card_key' "
+            "AND COALESCE(NULLIF(pay_amount_fen, 0), amount_fen) = ? "
+            "AND (expire_at != '' AND expire_at >= ?) "
+            "ORDER BY created_at ASC LIMIT 1",
+            (amount_fen, ts),
+        ).fetchone()
+
+        # 2) 兜底：若用户晚付了几分钟（30 分钟内刚过期的待付订单），也自动核销不让用户丢单
+        if not orow:
+            orow = conn.execute(
+                "SELECT * FROM orders WHERE status='pending' AND channel != 'card_key' "
+                "AND COALESCE(NULLIF(pay_amount_fen, 0), amount_fen) = ? "
+                "AND created_at >= ? "
+                "ORDER BY created_at DESC LIMIT 1",
+                (amount_fen, grace_cut),
+            ).fetchone()
+
+        if not orow:
+            conn.execute(
+                "INSERT INTO pay_notify_logs (channel, amount_fen, raw_text, matched_order_no, status, dedup_key, client_ip, created_at) "
+                "VALUES (?, ?, ?, '', 'unmatched', ?, ?, ?)",
+                (channel, amount_fen, raw_text, dedup_key, client_ip, ts),
+            )
+            conn.commit()
+            conn.close()
+            return {
+                "ok": True,
+                "matched": False,
+                "channel": channel,
+                "amount_fen": amount_fen,
+                "message": f"已记录收款 ¥{amount_fen/100:.2f}，但未找到对应的待支付订单（可在站长台核对补单）",
+            }
+
+        ono = orow["order_no"]
+        conn.execute(
+            "UPDATE orders SET status='paid', paid_at=?, pay_method=? WHERE order_no=?",
+            (ts, channel, ono),
+        )
+        if orow["site_user_id"]:
+            conn.execute(
+                "UPDATE site_users SET credits = credits + ?, updated_at=? WHERE id=?",
+                (orow["credits"], ts, orow["site_user_id"]),
+            )
+        conn.execute(
+            "INSERT INTO pay_notify_logs (channel, amount_fen, raw_text, matched_order_no, status, dedup_key, client_ip, created_at) "
+            "VALUES (?, ?, ?, ?, 'matched', ?, ?, ?)",
+            (channel, amount_fen, raw_text, ono, dedup_key, client_ip, ts),
+        )
+        conn.commit()
+        conn.close()
+        return {
+            "ok": True,
+            "matched": True,
+            "order_no": ono,
+            "username": orow["display_account"],
+            "channel": channel,
+            "amount_fen": amount_fen,
+            "credited": orow["credits"],
+            "message": f"自动核销成功：订单 {ono}（{orow['display_account']}）已到账 +{orow['credits']} 单元",
+        }
 
 
 def get_site_info() -> dict:
@@ -1285,9 +1556,18 @@ class UnipusHandler(BaseHTTPRequestHandler):
             orders = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT o.order_no, u.username, o.plan_name, o.amount_fen, o.credits, o.channel, o.status, o.created_at, o.paid_at "
+                    "SELECT o.order_no, u.username, o.plan_name, o.amount_fen, "
+                    "COALESCE(NULLIF(o.pay_amount_fen, 0), o.amount_fen) AS pay_amount_fen, "
+                    "o.credits, o.channel, o.pay_method, o.status, o.expire_at, o.created_at, o.paid_at "
                     "FROM orders o LEFT JOIN site_users u ON u.id = o.site_user_id "
                     "WHERE o.channel != 'card_key' ORDER BY o.created_at DESC LIMIT 30"
+                ).fetchall()
+            ]
+            notify_logs = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, channel, amount_fen, raw_text, matched_order_no, status, client_ip, created_at "
+                    "FROM pay_notify_logs ORDER BY id DESC LIMIT 25"
                 ).fetchall()
             ]
             reports = [
@@ -1315,6 +1595,12 @@ class UnipusHandler(BaseHTTPRequestHandler):
                 "reports": reports,
                 "notices": notices,
                 "shop": json.loads(s_row["value_json"]) if s_row else {},
+                "notify_config": {
+                    "notify_secret": NOTIFY_SECRET,
+                    "lock_minutes": ORDER_LOCK_MINUTES,
+                    "fixed_qrs": _list_fixed_pay_qrs(),
+                },
+                "notify_logs": notify_logs,
             })
 
         if path == "/api/admin/codes/export":
@@ -1392,13 +1678,53 @@ class UnipusHandler(BaseHTTPRequestHandler):
             orders = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT order_no, plan_name, amount_fen, credits, channel, status, created_at, paid_at "
+                    "SELECT order_no, plan_name, amount_fen, "
+                    "COALESCE(NULLIF(pay_amount_fen, 0), amount_fen) AS pay_amount_fen, "
+                    "credits, channel, pay_method, status, expire_at, created_at, paid_at "
                     "FROM orders WHERE site_user_id=? ORDER BY created_at DESC LIMIT 20",
                     (user["id"],),
                 ).fetchall()
             ]
             conn.close()
             return self._send_json({"ok": True, "user": user, "orders": orders})
+
+        m_ord = re.match(r"^/api/billing/order/([A-Za-z0-9_-]+)$", path)
+        if m_ord:
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录"}, 401)
+            ono = m_ord.group(1)
+            conn = open_app_db()
+            orow = conn.execute(
+                "SELECT order_no, plan_name, amount_fen, COALESCE(NULLIF(pay_amount_fen, 0), amount_fen) AS pay_amount_fen, "
+                "credits, channel, pay_method, status, expire_at, created_at, paid_at "
+                "FROM orders WHERE order_no=? AND site_user_id=?",
+                (ono, user["id"]),
+            ).fetchone()
+            urow = conn.execute("SELECT credits FROM site_users WHERE id=?", (user["id"],)).fetchone()
+            conn.close()
+            if not orow:
+                return self._send_json({"ok": False, "error": "订单不存在"}, 404)
+            od = dict(orow)
+            expired = bool(od["status"] == "pending" and od.get("expire_at") and od["expire_at"] < now_iso())
+            return self._send_json({
+                "ok": True,
+                "order": od,
+                "expired": expired,
+                "user_credits": urow["credits"] if urow else user["credits"],
+            })
+
+        # 兼容部分安卓转发工具仅支持 GET 回调通知
+        if path == "/api/billing/webhook/notify":
+            q_payload = {k: (v[0] if v else "") for k, v in qs.items()}
+            tok = (self.headers.get("X-Notify-Token") or q_payload.get("token") or q_payload.get("key") or "").strip()
+            if not tok or not hmac.compare_digest(tok, NOTIFY_SECRET):
+                return self._send_json({"ok": False, "error": "通知密钥校验失败"}, 403)
+            ch, afen, rtxt, ig = _parse_payment_notification(q_payload)
+            if ig:
+                return self._send_json({"ok": True, "ignored": True, "reason": ig})
+            res = _process_pay_notify(ch, afen, rtxt, client_ip=self._client_ip())
+            return self._send_json(res)
 
         if path == "/api/jobs":
             user = self._get_current_user()
@@ -1859,26 +2185,65 @@ class UnipusHandler(BaseHTTPRequestHandler):
             conn = open_app_db()
             order_no = f"UP{int(time.time())}{secrets.token_hex(3).upper()}"
             ts = now_iso()
+            pay_fen, expire_at = _allocate_pay_amount_fen(conn, total_fen)
             conn.execute(
-                "INSERT INTO orders (order_no, site_user_id, account_hash, display_account, plan_id, plan_name, amount_fen, credits, channel, status, pay_url, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?)",
-                (order_no, user["id"], user["id"], user["username"], plan["id"], plan_label, total_fen, total_credits, channel, ts),
+                "INSERT INTO orders (order_no, site_user_id, account_hash, display_account, plan_id, plan_name, amount_fen, pay_amount_fen, credits, channel, status, pay_url, expire_at, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)",
+                (order_no, user["id"], user["id"], user["username"], plan["id"], plan_label, total_fen, pay_fen, total_credits, channel, expire_at, ts),
             )
             conn.commit()
             conn.close()
+            qrs = _resolve_order_qrs(pay_fen)
+            discount_fen = total_fen - pay_fen
             return self._send_json({
                 "ok": True,
                 "order_no": order_no,
-                "plan": {**plan, "name": plan_label, "credits": total_credits, "amount_fen": total_fen, "price_label": f"¥{total_fen / 100:.2f}"},
+                "plan": {
+                    **plan,
+                    "name": plan_label,
+                    "credits": total_credits,
+                    "amount_fen": total_fen,
+                    "pay_amount_fen": pay_fen,
+                    "discount_fen": discount_fen,
+                    "price_label": f"¥{total_fen / 100:.2f}",
+                    "pay_price_label": f"¥{pay_fen / 100:.2f}",
+                },
                 "channel": channel,
                 "gateway_ready": True,
+                "auto_credit": True,
+                "expire_at": expire_at,
+                "lock_minutes": ORDER_LOCK_MINUTES,
                 "qr_codes": {
-                    "wechat": "./pay/wechat.png",
-                    "alipay": "./pay/alipay.png",
+                    "wechat": qrs["wechat"],
+                    "alipay": qrs["alipay"],
+                    "wechat_fixed": qrs["wechat_fixed"],
+                    "alipay_fixed": qrs["alipay_fixed"],
                 },
                 "remark_hint": user["username"],
-                "message": f"订单已生成！请使用微信或支付宝扫码支付 ¥{total_fen / 100:.2f}，并在转账备注填写用户名「{user['username']}」或订单号，核对后即刻到账。",
+                "message": f"订单已生成！请务必按精确金额 ¥{pay_fen / 100:.2f} 扫码支付，系统监听到账后 1–3 秒自动增加额度。",
             }, 201)
+
+        if path == "/api/billing/webhook/notify":
+            qs_post = urllib.parse.parse_qs(parsed.query)
+            tok = (
+                self.headers.get("X-Notify-Token")
+                or str(body.get("token") or body.get("key") or "")
+                or (qs_post.get("token", [""])[0])
+                or (qs_post.get("key", [""])[0])
+            ).strip()
+            sig = (self.headers.get("X-Pay-Signature") or str(body.get("sign") or "")).strip()
+            authed = bool(tok and hmac.compare_digest(tok, NOTIFY_SECRET))
+            if not authed and sig:
+                raw_sign_src = f"{body.get('channel', '')}|{body.get('amount_fen', '')}|{body.get('ts', '')}"
+                exp_sig = hmac.new(NOTIFY_SECRET.encode(), raw_sign_src.encode(), hashlib.sha256).hexdigest()
+                authed = hmac.compare_digest(sig, exp_sig)
+            if not authed:
+                return self._send_json({"ok": False, "error": "免签通知密钥或签名校验失败"}, 403)
+            ch, afen, rtxt, ig = _parse_payment_notification(body)
+            if ig:
+                return self._send_json({"ok": True, "ignored": True, "reason": ig})
+            res = _process_pay_notify(ch, afen, rtxt, client_ip=self._client_ip())
+            return self._send_json(res)
 
         m_wh = re.match(r"^/api/billing/webhook/([a-zA-Z0-9_-]+)$", path)
         if m_wh:
@@ -2053,6 +2418,77 @@ class UnipusHandler(BaseHTTPRequestHandler):
             conn.close()
             return self._send_json({"ok": True, "shop": shop})
 
+        if path == "/api/admin/notify/test":
+            ok, st_code, err = self._check_admin_auth(body)
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            ch, afen, rtxt, ig = _parse_payment_notification(body)
+            if ig:
+                return self._send_json({"ok": False, "error": ig}, 400)
+            res = _process_pay_notify(
+                ch,
+                afen,
+                rtxt or f"[站长模拟测试] {ch} 收款 ¥{afen/100:.2f}",
+                client_ip=self._client_ip(),
+                dedup_hint=f"sim_{secrets.token_hex(6)}",
+            )
+            return self._send_json(res)
+
+        if path == "/api/admin/pay-qr/upload":
+            ok, st_code, err = self._check_admin_auth(body)
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            ch = str(body.get("channel") or "").strip().lower()
+            if ch not in ("wechat", "alipay"):
+                return self._send_json({"ok": False, "error": "渠道仅支持 wechat 或 alipay"}, 400)
+            try:
+                afen = int(round(float(body.get("amount_fen") or 0)))
+            except (ValueError, TypeError):
+                afen = 0
+            if afen < 1 or afen > 100000:
+                return self._send_json({"ok": False, "error": "请输入有效金额（分，1–100000）"}, 400)
+            data_url = str(body.get("image_base64") or "").strip()
+            if not data_url:
+                return self._send_json({"ok": False, "error": "请选择要上传的定额收款码图片"}, 400)
+            ext = "png"
+            m_b64 = re.match(r"^data:image/(png|jpeg|jpg|webp);base64,(.+)$", data_url, re.I | re.S)
+            if m_b64:
+                ext = "jpg" if m_b64.group(1).lower() in ("jpeg", "jpg") else m_b64.group(1).lower()
+                raw_b64 = m_b64.group(2)
+            else:
+                raw_b64 = data_url
+            try:
+                img_bytes = base64.b64decode(raw_b64, validate=True)
+            except Exception:
+                return self._send_json({"ok": False, "error": "图片 Base64 格式无效"}, 400)
+            if len(img_bytes) < 200 or len(img_bytes) > 2 * 1024 * 1024:
+                return self._send_json({"ok": False, "error": "图片大小需在 200B – 2MB 之间"}, 400)
+            _PAY_QR_DIR.mkdir(parents=True, exist_ok=True)
+            for old_ext in ("png", "jpg", "jpeg", "webp"):
+                old_f = _PAY_QR_DIR / f"{ch}_{afen}.{old_ext}"
+                if old_f.exists():
+                    old_f.unlink()
+            out_path = _PAY_QR_DIR / f"{ch}_{afen}.{ext}"
+            out_path.write_bytes(img_bytes)
+            return self._send_json({
+                "ok": True,
+                "filename": out_path.name,
+                "url": f"./pay/{out_path.name}",
+                "fixed_qrs": _list_fixed_pay_qrs(),
+            })
+
+        if path == "/api/admin/pay-qr/delete":
+            ok, st_code, err = self._check_admin_auth(body)
+            if not ok:
+                return self._send_json({"ok": False, "error": err}, st_code)
+            fname = Path(str(body.get("filename") or "")).name
+            if not re.match(r"^(wechat|alipay)_\d+\.(png|jpg|jpeg|webp)$", fname, re.I):
+                return self._send_json({"ok": False, "error": "仅允许删除定额收款码文件"}, 400)
+            target = _PAY_QR_DIR / fname
+            if target.is_file():
+                target.unlink()
+            return self._send_json({"ok": True, "fixed_qrs": _list_fixed_pay_qrs()})
+
         return self._send_json({"ok": False, "error": "API endpoint not found"}, 404)
 
 
@@ -2100,9 +2536,22 @@ def main():
     # 故障工单管理
     ap.add_argument("--list-reports", action="store_true", help="查看用户提交的故障上报工单")
     ap.add_argument("--resolve-report", type=int, default=0, help="将指定编号的故障工单标记为已处理")
+    # 免签通知调试
+    ap.add_argument("--show-notify-secret", action="store_true", help="查看免签收款通知 Webhook 密钥")
+    ap.add_argument("--simulate-notify", type=int, default=0, help="模拟收到指定金额（分）的收款通知并尝试自动核销")
+    ap.add_argument("--notify-channel", default="alipay", choices=["alipay", "wechat"], help="配合 --simulate-notify 指定渠道")
     args = ap.parse_args()
 
     init_app_db()
+
+    if args.show_notify_secret:
+        print(NOTIFY_SECRET)
+        return
+
+    if args.simulate_notify > 0:
+        res = _process_pay_notify(args.notify_channel, args.simulate_notify, f"[CLI模拟] 收款 ¥{args.simulate_notify/100:.2f}", "127.0.0.1", dedup_hint=f"cli_{secrets.token_hex(4)}")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return
 
     if args.list_reports:
         conn = open_app_db()

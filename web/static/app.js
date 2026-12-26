@@ -321,7 +321,16 @@
   $('auth-dialog-close').addEventListener('click', () => authDialog.close());
   $('report-dialog-close').addEventListener('click', () => reportDialog.close());
 
+  let orderPollTimer = null;
+  let orderCountdownTimer = null;
+  function stopOrderPolling() {
+    if (orderPollTimer) { clearInterval(orderPollTimer); orderPollTimer = null; }
+    if (orderCountdownTimer) { clearInterval(orderCountdownTimer); orderCountdownTimer = null; }
+  }
+  detailDialog.addEventListener('close', stopOrderPolling);
+
   const openModal = (title, html) => {
+    stopOrderPolling();
     $('dialog-title').textContent = title;
     $('dialog-body').innerHTML = html;
     detailDialog.showModal();
@@ -665,11 +674,32 @@
       }
       refreshBalance();
       const remark = d.remark_hint || currentUser?.username || d.order_no;
-      openModal(`订单已创建 · 请扫码支付 ${d.plan.price_label}`, `
-        <p><strong>订单号：</strong><code>${esc(d.order_no)}</code></p>
-        <p><strong>套餐：</strong>${esc(d.plan.name)}（+${esc(d.plan.credits)} 单元 · <strong>${esc(d.plan.price_label)}</strong>）</p>
-        <div class="order-remark-box">
-          <strong>转账备注请填写：</strong><code>${esc(remark)}</code>（或订单号 <code>${esc(d.order_no)}</code>），便于站长快速核对并即刻为你的账户加额。
+      const payFen = d.plan.pay_amount_fen || d.plan.amount_fen;
+      const payPrice = d.plan.pay_price_label || `¥${(payFen / 100).toFixed(2)}`;
+      const payNumStr = (payFen / 100).toFixed(2);
+      const discountFen = d.plan.discount_fen || 0;
+      const wxFixed = !!d.qr_codes?.wechat_fixed;
+      const aliFixed = !!d.qr_codes?.alipay_fixed;
+      const expireMs = d.expire_at ? new Date(d.expire_at).getTime() : (Date.now() + 10 * 60 * 1000);
+
+      openModal(`请支付 ${payPrice} · 自动到账监听中`, `
+        <div class="pay-hero-box">
+          <div class="pay-hero-top">
+            <span class="pay-hero-label">本单精确应付金额</span>
+            <span class="pay-countdown" id="pay-countdown">剩余 10:00</span>
+          </div>
+          <div class="pay-hero-amount-row">
+            <strong class="pay-hero-amount">${esc(payPrice)}</strong>
+            <button type="button" class="btn-tonal btn-sm" id="btn-copy-pay-amt">复制金额 ${esc(payNumStr)}</button>
+          </div>
+          ${discountFen > 0
+            ? `<div class="pay-hero-warn">原价 ${esc(d.plan.price_label)} · 为避免并发重单已立减 ¥${(discountFen / 100).toFixed(2)}，<strong>请务必按精确金额 ${esc(payPrice)} 付款</strong>，系统即可秒级自动加额！</div>`
+            : `<div class="pay-hero-hint">请按精确金额 <strong>${esc(payPrice)}</strong> 扫码支付（套餐：${esc(d.plan.name)} · +${esc(d.plan.credits)} 单元），付款后 1–3 秒自动到账！</div>`
+          }
+        </div>
+        <div class="pay-live-bar" id="pay-live-bar">
+          <span class="pay-pulse-dot" aria-hidden="true"></span>
+          <span id="pay-live-text">正在自动检测收款到账，付款后无需刷新页面…</span>
         </div>
         <div class="qr-grid">
           <figure class="qr-card qr-wechat">
@@ -678,7 +708,7 @@
             </div>
             <figcaption>
               <span class="qr-title">微信支付</span>
-              <span class="qr-sub">扫码支付 ${esc(d.plan.price_label)}</span>
+              <span class="qr-sub ${wxFixed ? 'qr-fixed-tag' : ''}">${wxFixed ? `固定金额码 · 扫码免输 ${esc(payPrice)}` : `扫码输入精确金额 ${esc(payPrice)}`}</span>
             </figcaption>
           </figure>
           <figure class="qr-card qr-alipay">
@@ -687,15 +717,65 @@
             </div>
             <figcaption>
               <span class="qr-title">支付宝</span>
-              <span class="qr-sub">扫码支付 ${esc(d.plan.price_label)}</span>
+              <span class="qr-sub ${aliFixed ? 'qr-fixed-tag' : ''}">${aliFixed ? `固定金额码 · 扫码免输 ${esc(payPrice)}` : `扫码输入精确金额 ${esc(payPrice)}`}</span>
             </figcaption>
           </figure>
         </div>
-        <p style="color: var(--text-muted); font-size: var(--text-sm); margin-top: 14px;">
-          付款完成后可关闭此窗等待余额刷新；如长时间未到账可<button type="button" class="link-btn" data-open-contact-inline>联系站长核销</button>，若有激活卡密也可直接在下方兑换即时到账。
+        <div class="order-remark-box" style="margin-top: 12px;">
+          <strong>订单号：</strong><code>${esc(d.order_no)}</code> · 备选转账备注：<code>${esc(remark)}</code>
+        </div>
+        <p style="color: var(--text-muted); font-size: var(--text-sm); margin-top: 12px;">
+          若超过 1 分钟未自动到账（如不小心付错金额），可<button type="button" class="link-btn" data-open-contact-inline>联系站长极速补单</button>；或直接在充值页兑换自动发货卡密。
         </p>
       `);
+
       $('dialog-body').querySelector('[data-open-contact-inline]')?.addEventListener('click', () => openContactModal());
+      $('btn-copy-pay-amt')?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(payNumStr);
+          const b = $('btn-copy-pay-amt');
+          if (b) { b.textContent = `已复制 ${payNumStr}`; setTimeout(() => { b.textContent = `复制金额 ${payNumStr}`; }, 1800); }
+        } catch {}
+      });
+
+      const updateCountdown = () => {
+        const el = $('pay-countdown');
+        if (!el) return;
+        const left = Math.max(0, Math.floor((expireMs - Date.now()) / 1000));
+        const mm = String(Math.floor(left / 60)).padStart(2, '0');
+        const ss = String(left % 60).padStart(2, '0');
+        el.textContent = left > 0 ? `剩余 ${mm}:${ss}` : '已过锁单期';
+      };
+      updateCountdown();
+      orderCountdownTimer = setInterval(updateCountdown, 1000);
+
+      orderPollTimer = setInterval(async () => {
+        try {
+          const pr = await fetch(`./api/billing/order/${encodeURIComponent(d.order_no)}`);
+          if (!pr.ok) return;
+          const pd = await pr.json();
+          if (pd.ok && pd.order?.status === 'paid') {
+            stopOrderPolling();
+            refreshBalance();
+            $('dialog-title').textContent = '充值已自动到账！';
+            $('dialog-body').innerHTML = `
+              <div class="pay-success-box">
+                <div class="pay-success-icon">✓</div>
+                <h3>收款确认成功，额度已自动到账！</h3>
+                <p>订单 <code>${esc(d.order_no)}</code> 已实付 <strong>${esc(payPrice)}</strong>，已为您的账户自动增加 <strong>+${esc(d.plan.credits)} 单元</strong>。</p>
+                <p style="font-size: var(--text-sm); color: var(--text-muted);">当前最新可用余额：<strong>${esc(pd.user_credits)} 单元</strong></p>
+                <div style="margin-top: 16px;">
+                  <button type="button" class="btn-primary" id="btn-pay-done-close">立即开始使用</button>
+                </div>
+              </div>
+            `;
+            $('btn-pay-done-close')?.addEventListener('click', () => detailDialog.close());
+          } else if (pd.ok && pd.expired) {
+            const lt = $('pay-live-text');
+            if (lt) lt.textContent = '该订单已超过 10 分钟锁单期，若尚未支付请重新下单；若已支付请等待片刻或联系站长核销。';
+          }
+        } catch {}
+      }, 2500);
     } catch (e) {
       showBanner($('redeem-feedback'), '网络异常：' + e.message, 'err');
     }

@@ -31,6 +31,7 @@
     mint: $('apanel-mint'),
     codes: $('apanel-codes'),
     ops: $('apanel-ops'),
+    autopay: $('apanel-autopay'),
     shop: $('apanel-shop'),
   };
   tabs.forEach((btn) => {
@@ -164,17 +165,57 @@
 
     // 4. 扫码订单表
     const orders = data.orders || [];
-    $('admin-orders-tbody').innerHTML = orders.length ? orders.map((o) => `
+    $('admin-orders-tbody').innerHTML = orders.length ? orders.map((o) => {
+      const payFen = o.pay_amount_fen || o.amount_fen;
+      const diffNote = payFen !== o.amount_fen ? ` <span style="color:var(--warn);font-size:0.78rem;">(原¥${(o.amount_fen/100).toFixed(2)})</span>` : '';
+      return `
       <tr>
         <th class="code-mono">${esc(o.order_no)}</th>
         <td>${esc(o.username || '-')} · ${esc(o.plan_name)}</td>
-        <td class="tabular-nums">¥${(o.amount_fen / 100).toFixed(2)} (+${o.credits}单元)</td>
-        <td><span class="st-text st-${esc(o.status)}">${o.status === 'paid' ? '已到账' : '待核销'}</span></td>
+        <td class="tabular-nums"><strong>¥${(payFen / 100).toFixed(2)}</strong>${diffNote} (+${o.credits}单元)</td>
+        <td><span class="st-text st-${esc(o.status)}">${o.status === 'paid' ? `已到账${o.pay_method ? '·' + esc(o.pay_method) : ''}` : '待核销'}</span></td>
         <td>
           ${o.status === 'pending' ? `<button type="button" class="btn-tonal btn-sm btn-approve-order" data-ono="${esc(o.order_no)}">确认收款到账</button>` : esc((o.paid_at || '').slice(5, 16).replace('T', ' '))}
         </td>
       </tr>
-    `).join('') : '<tr><td colspan="5" class="empty-cell">暂无扫码订单</td></tr>';
+    `;
+    }).join('') : '<tr><td colspan="5" class="empty-cell">暂无扫码订单</td></tr>';
+
+    // 4.5 免签自动到账配置、定额码与日志
+    const ncfg = data.notify_config || {};
+    const baseUrl = window.location.href.replace(/\/admin(?:\.html)?(?:\?.*)?$/, '/');
+    const webhookUrl = `${baseUrl}api/billing/webhook/notify?token=${encodeURIComponent(ncfg.notify_secret || '')}`;
+    if ($('ntf-webhook-url')) $('ntf-webhook-url').value = webhookUrl;
+
+    const fqrs = ncfg.fixed_qrs || [];
+    if ($('fixed-qrs-grid')) {
+      $('fixed-qrs-grid').innerHTML = fqrs.length ? fqrs.map((q) => `
+        <div class="qr-card" style="padding: 10px;">
+          <div class="qr-frame" style="padding: 6px;"><img src="${esc(q.url)}?t=${Date.now()}" alt="${esc(q.filename)}" style="width:110px;height:110px;"></div>
+          <div style="font-weight: 600; font-size: 0.85rem;">${q.channel === 'wechat' ? '微信' : '支付宝'} · ${esc(q.price_label)}</div>
+          <button type="button" class="link-btn btn-del-fqr" data-file="${esc(q.filename)}" style="color: var(--danger); font-size: 0.8rem;">删除</button>
+        </div>
+      `).join('') : '<p style="color: var(--text-muted); font-size: var(--text-sm); grid-column: 1 / -1;">尚未上传定额收款码（目前统一使用通用码 + 精确应付金额提示）。上传 ¥0.25 / ¥0.99 等定额码后扫码将自动免输金额。</p>';
+      document.querySelectorAll('.btn-del-fqr').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!confirm(`确定删除定额码 ${btn.dataset.file}？`)) return;
+          const r = await api('./api/admin/pay-qr/delete', { method: 'POST', body: { filename: btn.dataset.file } });
+          if (r.data.ok) { showToast(`已删除 ${btn.dataset.file}`); loadOverview(); }
+        });
+      });
+    }
+
+    const nlogs = data.notify_logs || [];
+    if ($('notify-logs-tbody')) {
+      $('notify-logs-tbody').innerHTML = nlogs.length ? nlogs.map((l) => `
+        <tr>
+          <td class="tabular-nums">${esc((l.created_at || '').slice(5, 19).replace('T', ' '))}</td>
+          <td class="tabular-nums">${l.channel === 'wechat' ? '微信' : (l.channel === 'alipay' ? '支付宝' : esc(l.channel))} · <strong>¥${(l.amount_fen / 100).toFixed(2)}</strong></td>
+          <td style="max-width: 320px; font-size: 0.82rem; color: var(--text-muted);">${esc(l.raw_text || '-')}</td>
+          <td><span class="st-text ${l.status === 'matched' ? 'st-unused' : 'st-open'}">${l.status === 'matched' ? '已自动到账' : '未匹配'}</span> ${l.matched_order_no ? `<code class="code-mono">${esc(l.matched_order_no)}</code>` : ''}</td>
+        </tr>
+      `).join('') : '<tr><td colspan="4" class="empty-cell">暂无收款通知记录</td></tr>';
+    }
 
     document.querySelectorAll('.btn-approve-order').forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -323,6 +364,60 @@
   $('btn-refresh-admin').addEventListener('click', loadOverview);
   $('btn-filter-go').addEventListener('click', loadOverview);
   $('btn-export-filtered').addEventListener('click', () => exportBatchTxt($('filter-batch').value));
+
+  $('btn-copy-webhook')?.addEventListener('click', async () => {
+    const u = $('ntf-webhook-url')?.value;
+    if (!u) return;
+    await navigator.clipboard.writeText(u);
+    showToast('已复制免签收款 Webhook 地址（含密钥）！');
+  });
+
+  $('btn-copy-sf-tpl')?.addEventListener('click', async () => {
+    const tpl = JSON.stringify({
+      package: '[pkg_name]',
+      title: '[title]',
+      content: '[msg]',
+    }, null, 2);
+    await navigator.clipboard.writeText(tpl);
+    showToast('已复制 SmsForwarder / 通知转发器 JSON 请求体模板！');
+  });
+
+  $('sim-notify-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const yuan = parseFloat($('sim-yuan').value || '0');
+    const afen = Math.round(yuan * 100);
+    if (!afen || afen < 1) { showToast('请输入有效测试金额', 'err'); return; }
+    const ch = $('sim-ch').value;
+    const { data } = await api('./api/admin/notify/test', {
+      method: 'POST',
+      body: { channel: ch, amount_fen: afen, raw_text: `[站长模拟测试] ${ch === 'wechat' ? '微信支付' : '支付宝'}收款 ${yuan.toFixed(2)} 元` },
+    });
+    showToast(data.message || data.error || '已发送模拟通知', data.matched ? 'ok' : 'info');
+    loadOverview();
+  });
+
+  $('fixed-qr-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const file = $('qr-file').files?.[0];
+    const yuan = parseFloat($('qr-yuan').value || '0');
+    const afen = Math.round(yuan * 100);
+    if (!file || !afen) { showToast('请填写金额并选择收款码图片', 'err'); return; }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const { data } = await api('./api/admin/pay-qr/upload', {
+        method: 'POST',
+        body: { channel: $('qr-ch').value, amount_fen: afen, image_base64: reader.result },
+      });
+      if (data.ok) {
+        $('qr-file').value = '';
+        showToast(`定额码 ${data.filename} 上传成功，扫码 ¥${yuan.toFixed(2)} 已支持免输金额！`);
+        loadOverview();
+      } else {
+        showToast(data.error || '上传失败', 'err');
+      }
+    };
+    reader.readAsDataURL(file);
+  });
 
   $('shop-form').addEventListener('submit', async (e) => {
     e.preventDefault();
