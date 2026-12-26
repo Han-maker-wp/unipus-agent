@@ -613,16 +613,6 @@
           createOrder(pid, qtySel ? Number(qtySel.value) : 1);
         });
       });
-
-      $('channel-list').innerHTML = d.channels.map((ch) => `
-        <li class="channel-item">
-          <div class="channel-top">
-            <span>${esc(ch.name)}</span>
-            <span class="st-text ${ch.ready ? 'st-completed' : 'st-pending'}">${ch.ready ? '已就绪' : '接口预留'}</span>
-          </div>
-          <div class="channel-note">${esc(ch.note)}</div>
-        </li>
-      `).join('');
     } catch {}
   }
 
@@ -643,36 +633,120 @@
   function renderOrders(orders) {
     const tb = $('orders-tbody');
     if (!orders.length) {
-      tb.innerHTML = '<tr><td colspan="4" class="empty-cell">暂无充值订单</td></tr>';
+      tb.innerHTML = '<tr><td colspan="5" class="empty-cell">暂无充值订单</td></tr>';
       return;
     }
-    tb.innerHTML = orders.map((o) => `
+    tb.innerHTML = orders.map((o) => {
+      const payFen = o.pay_amount_fen || o.amount_fen || 0;
+      const amtStr = payFen > 0 ? ` · ¥${(payFen / 100).toFixed(2)}` : '';
+      const isPending = o.status === 'pending';
+      return `
       <tr>
         <th>${esc(o.order_no)}</th>
-        <td>${esc(o.plan_name)}</td>
+        <td>${esc(o.plan_name)}${amtStr}</td>
         <td class="tabular-nums">+${esc(o.credits)} 单元</td>
         <td><span class="st-text st-${esc(o.status)}">${esc(STATUS_MAP[o.status] || o.status)}</span></td>
+        <td>
+          ${isPending
+            ? `<div style="display:inline-flex;gap:8px;flex-wrap:wrap;">
+                 <button type="button" class="link-btn btn-repay-order" data-ono="${esc(o.order_no)}" data-plan="${esc(o.plan_name)}" data-credits="${esc(o.credits)}" data-fen="${payFen}" data-orig="${o.amount_fen || payFen}" data-exp="${esc(o.expire_at || '')}">去支付</button>
+                 <button type="button" class="link-btn btn-cancel-order" data-ono="${esc(o.order_no)}" style="color: var(--danger);">取消</button>
+               </div>`
+            : '<span style="color:var(--text-muted);">-</span>'}
+        </td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
+
+    tb.querySelectorAll('.btn-cancel-order').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ono = btn.dataset.ono;
+        if (!confirm(`确定取消待支付订单 ${ono} 吗？`)) return;
+        btn.disabled = true;
+        try {
+          const r = await fetch(`./api/billing/order/${encodeURIComponent(ono)}/cancel`, { method: 'POST' });
+          const d = await r.json();
+          if (!d.ok) {
+            showBanner($('redeem-feedback'), d.error || '取消订单失败', 'err');
+            return;
+          }
+          showBanner($('redeem-feedback'), `订单 ${ono} 已取消。`, 'info');
+          refreshBalance();
+        } catch (err) {
+          showBanner($('redeem-feedback'), '网络异常：' + err.message, 'err');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    tb.querySelectorAll('.btn-repay-order').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const payFen = Number(btn.dataset.fen || 0);
+        const origFen = Number(btn.dataset.orig || payFen);
+        showOrderPaymentModal({
+          order_no: btn.dataset.ono,
+          plan: {
+            name: btn.dataset.plan,
+            credits: Number(btn.dataset.credits || 0),
+            amount_fen: origFen,
+            pay_amount_fen: payFen,
+            discount_fen: Math.max(0, origFen - payFen),
+            price_label: `¥${(origFen / 100).toFixed(2)}`,
+            pay_price_label: `¥${(payFen / 100).toFixed(2)}`,
+          },
+          expire_at: btn.dataset.exp || '',
+          qr_codes: { wechat: './pay/wechat.png', alipay: './pay/alipay.png', wechat_fixed: false, alipay_fixed: false },
+          remark_hint: currentUser?.username || btn.dataset.ono,
+        });
+      });
+    });
   }
 
-  async function createOrder(planId, quantity = 1) {
-    try {
-      const r = await fetch('./api/billing/order', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan_id: planId, quantity, channel: 'alipay' }),
-      });
-      const d = await r.json();
-      if (r.status === 401 || d.need_auth) {
-        openAuthModal('login', d.error || '请先登录账号再充值。');
-        return;
-      }
-      if (!d.ok) {
-        showBanner($('redeem-feedback'), d.error || '创建订单失败', 'err');
-        return;
-      }
-      refreshBalance();
+  function openBuyCardModal() {
+    const shop = siteInfoCache?.shop || {};
+    const btns = [];
+    if (shop.xianyu_url) {
+      btns.push(`<a class="btn-primary promo-link" href="${esc(shop.xianyu_url)}" target="_blank" rel="noopener noreferrer">闲鱼 24h 自动发卡</a>`);
+    }
+    if (shop.pdd_url) {
+      btns.push(`<a class="btn-tonal promo-link" href="${esc(shop.pdd_url)}" target="_blank" rel="noopener noreferrer">拼多多自动发卡</a>`);
+    }
+    if (shop.taobao_url) {
+      btns.push(`<a class="btn-tonal promo-link" href="${esc(shop.taobao_url)}" target="_blank" rel="noopener noreferrer">淘宝自动发卡</a>`);
+    }
+    const shopBlock = btns.length
+      ? `<div style="display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 16px;">${btns.join('')}</div>`
+      : `<div class="order-remark-box" style="margin: 12px 0 16px;">
+           <strong>自助购卡渠道（24 小时自动发货）：</strong><br>
+           在 <strong>闲鱼 / 拼多多</strong> 搜索 <code>U校园 58本</code> 即可拍下秒发卡密，或点下方直接联系站长获取卡密（也可以直接在充值页下方扫码下单）。
+         </div>`;
+    openModal('购买自动发货卡密（0 秒到账）', `
+      <p style="margin-top:0;color:var(--text-muted);font-size:var(--text-sm);">购买卡密后复制粘贴到「卡密即时兑换」框中，<strong>0 秒全自动到账</strong>，无需等待人工核销。</p>
+      ${shopBlock}
+      <div class="table-wrapper" style="margin-bottom:14px;">
+        <table class="data-table">
+          <thead><tr><th>卡密规格</th><th>含单元额度</th><th>参考价</th></tr></thead>
+          <tbody>
+            <tr><th>体验单单元卡</th><td>1 单元</td><td><strong>¥0.25</strong></td></tr>
+            <tr><th>半本精简卡</th><td>4 单元</td><td><strong>¥0.88</strong></td></tr>
+            <tr><th>整本教材卡（热销）</th><td>8 单元</td><td><strong>¥0.99</strong></td></tr>
+            <tr><th>双书学期卡</th><td>16 单元</td><td><strong>¥1.88</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button type="button" class="btn-tonal" id="btn-buycard-contact">联系站长直接购卡</button>
+        <button type="button" class="icon-btn" id="btn-buycard-close">返回兑换</button>
+      </div>
+    `);
+    $('btn-buycard-contact')?.addEventListener('click', () => openContactModal());
+    $('btn-buycard-close')?.addEventListener('click', () => detailDialog.close());
+  }
+
+  $('btn-buy-card')?.addEventListener('click', openBuyCardModal);
+
+  function showOrderPaymentModal(d) {
       const remark = d.remark_hint || currentUser?.username || d.order_no;
       const payFen = d.plan.pay_amount_fen || d.plan.amount_fen;
       const payPrice = d.plan.pay_price_label || `¥${(payFen / 100).toFixed(2)}`;
@@ -772,10 +846,30 @@
             $('btn-pay-done-close')?.addEventListener('click', () => detailDialog.close());
           } else if (pd.ok && pd.expired) {
             const lt = $('pay-live-text');
-            if (lt) lt.textContent = '该订单已超过 10 分钟锁单期，若尚未支付请重新下单；若已支付请等待片刻或联系站长核销。';
+            if (lt) lt.textContent = '该订单已超过 10 分钟锁单期，若尚未支付请取消后重新下单；若已支付请等待片刻或联系站长核销。';
           }
         } catch {}
       }, 2500);
+  }
+
+  async function createOrder(planId, quantity = 1) {
+    try {
+      const r = await fetch('./api/billing/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan_id: planId, quantity, channel: 'alipay' }),
+      });
+      const d = await r.json();
+      if (r.status === 401 || d.need_auth) {
+        openAuthModal('login', d.error || '请先登录账号再充值。');
+        return;
+      }
+      if (!d.ok) {
+        showBanner($('redeem-feedback'), d.error || '创建订单失败', 'err');
+        return;
+      }
+      refreshBalance();
+      showOrderPaymentModal(d);
     } catch (e) {
       showBanner($('redeem-feedback'), '网络异常：' + e.message, 'err');
     }
@@ -1280,6 +1374,9 @@
       const links = [];
       if (shop.xianyu_url) {
         links.push(`<a class="btn-tonal btn-sm promo-link" href="${esc(shop.xianyu_url)}" target="_blank" rel="noopener noreferrer">前往闲鱼自动发货购卡</a>`);
+      }
+      if (shop.pdd_url) {
+        links.push(`<a class="btn-tonal btn-sm promo-link" href="${esc(shop.pdd_url)}" target="_blank" rel="noopener noreferrer">前往拼多多购卡</a>`);
       }
       if (shop.taobao_url) {
         links.push(`<a class="btn-tonal btn-sm promo-link" href="${esc(shop.taobao_url)}" target="_blank" rel="noopener noreferrer">前往淘宝购卡</a>`);

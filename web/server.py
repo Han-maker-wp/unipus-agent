@@ -1726,6 +1726,28 @@ class UnipusHandler(BaseHTTPRequestHandler):
             res = _process_pay_notify(ch, afen, rtxt, client_ip=self._client_ip())
             return self._send_json(res)
 
+        m_ord_cancel = re.match(r"^/api/billing/order/([A-Za-z0-9_-]+)/cancel$", path)
+        if m_ord_cancel:
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录"}, 401)
+            ono = m_ord_cancel.group(1)
+            conn = open_app_db()
+            orow = conn.execute(
+                "SELECT order_no, status FROM orders WHERE order_no=? AND site_user_id=?",
+                (ono, user["id"]),
+            ).fetchone()
+            if not orow:
+                conn.close()
+                return self._send_json({"ok": False, "error": "订单不存在或无权操作"}, 404)
+            if orow["status"] != "pending":
+                conn.close()
+                return self._send_json({"ok": False, "error": "仅待支付状态的订单可以取消"}, 400)
+            conn.execute("UPDATE orders SET status='cancelled' WHERE order_no=?", (ono,))
+            conn.commit()
+            conn.close()
+            return self._send_json({"ok": True, "order_no": ono, "status": "cancelled"})
+
         if path == "/api/jobs":
             user = self._get_current_user()
             conn = open_app_db()
@@ -2245,6 +2267,28 @@ class UnipusHandler(BaseHTTPRequestHandler):
             res = _process_pay_notify(ch, afen, rtxt, client_ip=self._client_ip())
             return self._send_json(res)
 
+        m_ord_cancel = re.match(r"^/api/billing/order/([A-Za-z0-9_-]+)/cancel$", path)
+        if m_ord_cancel:
+            user = self._get_current_user()
+            if not user:
+                return self._send_json({"ok": False, "need_auth": True, "error": "请先登录"}, 401)
+            ono = m_ord_cancel.group(1)
+            conn = open_app_db()
+            orow = conn.execute(
+                "SELECT order_no, status FROM orders WHERE order_no=? AND site_user_id=?",
+                (ono, user["id"]),
+            ).fetchone()
+            if not orow:
+                conn.close()
+                return self._send_json({"ok": False, "error": "订单不存在或无权操作"}, 404)
+            if orow["status"] != "pending":
+                conn.close()
+                return self._send_json({"ok": False, "error": "仅待支付状态的订单可以取消"}, 400)
+            conn.execute("UPDATE orders SET status='cancelled' WHERE order_no=?", (ono,))
+            conn.commit()
+            conn.close()
+            return self._send_json({"ok": True, "order_no": ono, "status": "cancelled"})
+
         m_wh = re.match(r"^/api/billing/webhook/([a-zA-Z0-9_-]+)$", path)
         if m_wh:
             order_no = str(body.get("order_no") or "").strip()
@@ -2405,7 +2449,7 @@ class UnipusHandler(BaseHTTPRequestHandler):
             conn = open_app_db()
             row = conn.execute("SELECT value_json FROM site_config WHERE key='shop'").fetchone()
             shop = json.loads(row["value_json"]) if row else {}
-            for k in ("xianyu_url", "taobao_url", "note"):
+            for k in ("xianyu_url", "pdd_url", "taobao_url", "note"):
                 if k in body and body[k] is not None:
                     shop[k] = str(body[k]).strip()
             if "enabled" in body:
@@ -2505,8 +2549,9 @@ def main():
     ap.add_argument("--code-status", default="", choices=["", "unused", "used", "revoked"], help="配合 --list-codes 筛选状态")
     ap.add_argument("--batch", default="", help="配合 --list-codes 筛选批次号")
     ap.add_argument("--revoke-code", default="", help="作废指定未使用的卡密（用于买家退款）")
-    ap.add_argument("--set-shop", action="store_true", help="配置闲鱼 / 淘宝自动发货店铺链接")
+    ap.add_argument("--set-shop", action="store_true", help="配置闲鱼 / 拼多多 / 淘宝自动发货店铺链接")
     ap.add_argument("--xianyu-url", default=None, help="闲鱼商品或主页链接")
+    ap.add_argument("--pdd-url", default=None, help="拼多多商品或店铺链接")
     ap.add_argument("--taobao-url", default=None, help="淘宝商品或店铺链接")
     ap.add_argument("--shop-note", default=None, help="购卡提示文案")
     ap.add_argument("--list-orders", action="store_true", help="查看最近订单（含待核对收款订单）")
@@ -2694,6 +2739,8 @@ def main():
         shop = json.loads(row["value_json"]) if row else {"enabled": True}
         if args.xianyu_url is not None:
             shop["xianyu_url"] = args.xianyu_url.strip()
+        if args.pdd_url is not None:
+            shop["pdd_url"] = args.pdd_url.strip()
         if args.taobao_url is not None:
             shop["taobao_url"] = args.taobao_url.strip()
         if args.shop_note is not None:

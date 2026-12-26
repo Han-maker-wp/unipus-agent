@@ -373,13 +373,13 @@
             <span id="billing-balance-val"></span>
           </div>
 
-          <!-- 卡密即时兑换置顶（闲鱼 / 淘宝自动发货买卡直充） -->
+          <!-- 卡密即时兑换置顶（闲鱼 / 拼多多 / 淘宝自动发货买卡直充） -->
           <div class="redeem-featured">
             <div class="block-head" style="margin-bottom: 6px;">
-              <h2 class="section-title">卡密即时兑换（闲鱼 / 淘宝自动发货）</h2>
+              <h2 class="section-title">卡密即时兑换（自动发货 0 秒到账）</h2>
               <span class="st-text st-completed">0 秒自动到账</span>
             </div>
-            <p class="hint" id="shop-guide-note" style="margin: 0 0 10px;">支持在闲鱼 / 淘宝购卡（24 小时自动发货），复制卡密粘贴下方立即到账。</p>
+            <p class="hint" id="shop-guide-note" style="margin: 0 0 10px;">支持在闲鱼 / 拼多多 / 淘宝购卡（24 小时自动发货），复制卡密粘贴下方立即到账。</p>
             <div class="shop-links-row" id="shop-links-row" hidden></div>
 
             <form id="redeem-form" action="./api/billing/redeem" method="POST" class="redeem-row" aria-labelledby="redeem-heading" novalidate>
@@ -391,7 +391,7 @@
                   id="redeem-code"
                   name="code"
                   required
-                  placeholder="粘贴闲鱼/淘宝发货的卡密，如 XY8-K7M4-P9Q2"
+                  placeholder="粘贴自动发货卡密，如 XY8-K7M4-P9Q2"
                   autocorrect="off"
                   autocapitalize="characters"
                   spellcheck="false"
@@ -399,8 +399,9 @@
                 >
                 <div id="redeem-error" class="error-msg">请输入有效的卡密激活码。</div>
               </div>
-              <div class="redeem-btn-wrap">
-                <button type="submit" class="btn-primary">立即兑换卡密</button>
+              <div class="redeem-btn-wrap" style="display: inline-flex; gap: 8px; flex-wrap: wrap;">
+                <button type="submit" class="btn-primary">立即兑换</button>
+                <button type="button" class="btn-tonal" id="btn-buy-card">购买卡密</button>
               </div>
             </form>
             <div id="redeem-feedback" class="feedback-banner" role="status" aria-live="polite" style="margin: 12px 0 0;" hidden></div>
@@ -444,21 +445,17 @@
               <thead>
                 <tr>
                   <th>订单号</th>
-                  <th>套餐</th>
+                  <th>套餐与金额</th>
                   <th>额度</th>
                   <th>状态</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody id="orders-tbody">
-                <tr><td colspan="4" class="empty-cell">登录后查看你的充值订单</td></tr>
+                <tr><td colspan="5" class="empty-cell">登录后查看你的充值订单</td></tr>
               </tbody>
             </table>
           </div>
-
-          <div class="divider"></div>
-
-          <h2 class="section-title" style="margin-bottom: 10px;">渠道接入状态</h2>
-          <ul class="channel-list" id="channel-list"></ul>
         </div>
       </div>
     </section>

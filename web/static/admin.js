@@ -246,6 +246,7 @@
     // 6. 店铺与公告回填
     const shop = data.shop || {};
     $('shop-xianyu').value = shop.xianyu_url || '';
+    if ($('shop-pdd')) $('shop-pdd').value = shop.pdd_url || '';
     $('shop-taobao').value = shop.taobao_url || '';
     $('shop-note').value = shop.note || '';
 
@@ -425,6 +426,7 @@
       method: 'POST',
       body: {
         xianyu_url: $('shop-xianyu').value.trim(),
+        pdd_url: ($('shop-pdd')?.value || '').trim(),
         taobao_url: $('shop-taobao').value.trim(),
         note: $('shop-note').value.trim(),
       },
